@@ -3,9 +3,19 @@ name: release
 # Pushing a tag vX.Y.Z builds and publishes the release: the noc binary for
 # each platform, the Zellij plugin, and checksums. It then points the
 # Homebrew formula on main at that release.
+#
+# It can also be run by hand (Actions → release → Run workflow) for a tag
+# that already exists, for example one made on GitHub's Releases page. A
+# release that is already there gets the files added to it.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to release, e.g. v1.2.3"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -13,8 +23,18 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
     steps:
+      - name: Check the tag
+        run: |
+          case "$TAG" in
+          v[0-9]*.[0-9]*.[0-9]*) ;;
+          *) echo "not a release tag: $TAG" >&2; exit 1 ;;
+          esac
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
@@ -23,16 +43,21 @@ jobs:
         working-directory: zellij
       - run: make check
       - run: make zellij-check CARGO=cargo
-      - run: make dist VERSION="$GITHUB_REF_NAME" CARGO=cargo
+      - run: make dist VERSION="$TAG" CARGO=cargo
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "$TAG" --generate-notes
+          fi
       # The repository is its own Homebrew tap: Formula/noc.rb on main names
       # the release that was just published.
       - name: Update the Homebrew formula
         run: |
-          packaging/homebrew-formula.sh "$GITHUB_REF_NAME" dist/checksums.txt > "$RUNNER_TEMP/noc.rb"
+          packaging/homebrew-formula.sh "$TAG" dist/checksums.txt > "$RUNNER_TEMP/noc.rb"
           git fetch origin main
           git checkout -B main origin/main
           mkdir -p Formula
@@ -41,5 +66,5 @@ jobs:
           if git diff --cached --quiet; then exit 0; fi
           git -c user.name="github-actions[bot]" \
               -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-              commit -m "Formula: noc $GITHUB_REF_NAME"
+              commit -m "Formula: noc $TAG"
           git push origin main

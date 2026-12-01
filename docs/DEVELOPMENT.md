@@ -201,6 +201,10 @@ Steps:
    release against the version in `Cargo.toml` to decide whether to show
    its `↑ vX.Y.Z` marker.
 2. Commit, then `git tag vX.Y.Z && git push origin main vX.Y.Z`.
+   Without a shell, push the commit, make the tag on GitHub's Releases
+   page (a release for `vX.Y.Z` on `main`), then run the workflow by hand:
+   Actions → release → Run workflow, with the tag. It adds its files to
+   that release.
 3. When the workflow finishes, upgrade your own machines. Each running
    sidebar shows `↑ vX.Y.Z` within six hours (or when it next starts):
    - binary: `brew update && brew upgrade noc` (or run `install.sh`

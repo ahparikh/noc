@@ -28,7 +28,7 @@ Exact behavior is specified in [spec/07-zellij-panel.md](spec/07-zellij-panel.md
   as tabs and panes. Each team has an inner session of its own beside it,
   `noc--<team>`, and the guest pane shows one of them at a time (see
   [Keys](#keys)).
-- The host sees every key first, but binds only three (below). Every other
+- The host sees every key first, but binds only a few (below). Every other
   key goes to the inner session unchanged.
 
 Requires Zellij 0.46, and `noc` installed and set up (see the
@@ -112,9 +112,10 @@ In the host session, anywhere:
 |---|---|
 | `Alt m` | Move the keyboard to the sidebar, or back to the inner session |
 | `Alt o` | Hide the sidebar (the inner session fills the window), or show it |
+| `Alt [` / `Alt ]` | Show the previous / next running session of the pair (the teams' sessions and the inner session, in the Sessions section's order) and give it the keyboard |
 | `Alt d` | Detach. Both sessions keep running; the start line attaches again |
 
-These three are bound in `layouts/noc-host.kdl`; change them there. The
+These are bound in `layouts/noc-host.kdl`; change them there. The
 sidebar's help view (`?`) lists the defaults.
 
 Every other key goes to whichever side has the keyboard: to the sidebar,

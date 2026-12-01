@@ -19,7 +19,7 @@ session of its own.
 | `noc team`, `noc teams`, `noc spawn`, `--team`, the `TEAM` column, `team:<name>` in search | [03-cli.md](03-cli.md) |
 | How the team, lead and parent are stored | [04-server.md](04-server.md) |
 | The sidebar's `group_by`, the `v` key, team headings and the lead mark; the `o` key | [07-zellij-panel.md](07-zellij-panel.md) |
-| Team sessions: a session per team, moving between them, the session an agent opens in, the tab bar that names the team (ZT-001 to ZT-006, ZT-012, ZT-013) | [08-zellij-host.md](08-zellij-host.md) §10 |
+| Team sessions: a session per team, moving between them, the session an agent opens in, the tab bar that names the team (ZT-001 to ZT-006, ZT-012, ZT-013, ZT-015) | [08-zellij-host.md](08-zellij-host.md) §10 |
 | Why | [DECISIONS.md](../DECISIONS.md) D-070, D-071, D-072, D-076, D-080, D-081 |
 
 ## Scope

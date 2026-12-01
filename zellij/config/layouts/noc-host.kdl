@@ -128,6 +128,14 @@ keybinds clear-defaults=true {
         // Alt o: hide the sidebar (the guest pane goes fullscreen), or show it.
         bind "Alt o" { FocusPreviousPane; ToggleFocusFullscreen; }
 
+        // Alt ] / Alt [: show the next / previous team's session in the
+        // guest pane, in the order of the sidebar's Sessions section (the
+        // teams, then the agents in no team), and give it the keyboard.
+        // Only running sessions are visited; `o` or Enter in the sidebar
+        // starts a team's session.
+        bind "Alt ]" { MessagePlugin { name "zellij-noc.team"; payload "next"; }; }
+        bind "Alt [" { MessagePlugin { name "zellij-noc.team"; payload "previous"; }; }
+
         // Alt d: detach. Both sessions keep running; attach the host again
         // with `zellij attach noc-host`.
         bind "Alt d" { Detach; }

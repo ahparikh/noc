@@ -752,6 +752,7 @@ fn help_lines(theme: &Theme) -> Vec<Line> {
     for entry in [
         "Alt-m       jump to list and back",
         "Alt-o       hide / show this panel",
+        "Alt-[ / ]   previous / next team",
         "Alt-d       detach both sessions",
     ] {
         lines.push(Line::plain(entry, muted));
@@ -2214,10 +2215,11 @@ mod tests {
         assert_eq!(text[24].trim_end(), "Anywhere");
         assert_eq!(text[25].trim_end(), "Alt-m       jump to list and back");
         assert_eq!(text[26].trim_end(), "Alt-o       hide / show this panel");
-        assert_eq!(text[27].trim_end(), "Alt-d       detach both sessions");
-        assert_eq!(text[28], " ".repeat(38));
+        assert_eq!(text[27].trim_end(), "Alt-[ / ]   previous / next team");
+        assert_eq!(text[28].trim_end(), "Alt-d       detach both sessions");
+        assert_eq!(text[29], " ".repeat(38));
         assert_eq!(
-            text[29].trim_end(),
+            text[30].trim_end(),
             format!("version     v{}", crate::update::CURRENT)
         );
         // The status line last, above the footer.
@@ -2470,13 +2472,13 @@ mod tests {
         assert_eq!(text[28], "       0");
         assert_eq!(text[29], "[?]\u{2026} \u{2191} \u{25cf}");
         app.show_help = true;
-        let text = plain(&render(&mut app, &Theme::default(), 34, 38));
+        let text = plain(&render(&mut app, &Theme::default(), 35, 38));
         assert_eq!(
-            text[30].trim_end(),
+            text[31].trim_end(),
             "\u{2191} v0.2.0    newer plugin release;"
         );
-        assert_eq!(text[31].trim_end(), "            set it in the plugin URL");
-        assert_eq!(keys_of(&text[33]), FOOTER);
+        assert_eq!(text[32].trim_end(), "            set it in the plugin URL");
+        assert_eq!(keys_of(&text[34]), FOOTER);
     }
 
     #[test]

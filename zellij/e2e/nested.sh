@@ -395,6 +395,13 @@ keys Enter
 check "Enter on a session's row shows that session" wait_for 10 session_has_client "$INNER"
 check "and hands it the keyboard" wait_for 5 host_focus_is "$GUEST"
 sleep 1.5 # let the section mark the inner session
+keys 'M-]'
+check "Alt-] shows the next running session" wait_for 10 session_has_client "$TEAM_SESSION"
+check "and it has the keyboard" wait_for 5 host_focus_is "$GUEST"
+sleep 1.5
+keys 'M-['
+check "Alt-[ shows the previous one, wrapping around" wait_for 10 session_has_client "$INNER"
+sleep 1.5 # let the section mark the inner session
 keys M-m
 wait_for 5 host_focus_is "$SIDEBAR"
 keys Tab

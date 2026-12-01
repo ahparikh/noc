@@ -135,7 +135,7 @@ pane, tab, focus and theme state stays in the plugin (D-036).
 - **Verified by:** `zellij/src/panes.rs` `pipe_decoder_handles_fragmented_and_complete_snapshots`, `pipe_decoder_reports_complete_invalid_frames`
 
 ### ZH-016 Pipe names by role
-- **Behavior:** The panel MUST handle `zellij-noc.grab` (ZX-012), `zellij-noc.guest` (ZX-021), `zellij-noc.changed` (ZH-023) and, in pipe transport, the registry pipe. The relay MUST handle only `zellij-noc.relay` (ZX-019, ZX-039, ZT-002). The details window and the bar MUST ignore every pipe message. No pipe handler requests a redraw except a registry payload that produced at least one frame, and an inner-session snapshot that changed the selection or cleared a problem.
+- **Behavior:** The panel MUST handle `zellij-noc.grab` (ZX-012), `zellij-noc.team` (ZT-015), `zellij-noc.guest` (ZX-021), `zellij-noc.changed` (ZH-023) and, in pipe transport, the registry pipe. The relay MUST handle only `zellij-noc.relay` (ZX-019, ZX-039, ZT-002). The details window and the bar MUST ignore every pipe message. No pipe handler requests a redraw except a registry payload that produced at least one frame, and an inner-session snapshot that changed the selection or cleared a problem.
 - **Source:** `zellij/src/main.rs` (`pipe`, `handle_pipe`)
 - **Verified by:** `zellij/e2e/nested.sh` "Alt-m gives the keyboard to the sidebar", "inner session wears the away theme while the sidebar has the keyboard"
 
@@ -233,9 +233,11 @@ pane, tab, focus and theme state stays in the plugin (D-036).
 - **Verified by:** UNTESTED
 
 ### ZX-006 Host session keys
-- **Behavior:** The host layout file MUST declare `keybinds clear-defaults=true` with exactly three `shared` bindings:
+- **Behavior:** The host layout file MUST declare `keybinds clear-defaults=true` with exactly five `shared` bindings:
   - `Alt m` → `MessagePlugin { name "zellij-noc.grab"; payload "keyboard"; }`
   - `Alt o` → `FocusPreviousPane; ToggleFocusFullscreen;`
+  - `Alt ]` → `MessagePlugin { name "zellij-noc.team"; payload "next"; }`
+  - `Alt [` → `MessagePlugin { name "zellij-noc.team"; payload "previous"; }`
   - `Alt d` → `Detach;`
 
   The host session binds nothing else, so every other key is typed into the focused pane. The file shows, as comments, how to add keys that hand the keyboard back and type a key into the inner session (`FocusPreviousPane; Write <bytes>;`).
@@ -519,6 +521,12 @@ teams in Zellij is in [11-teams.md](11-teams.md).
 - **Decision:** D-082
 - **Verified by:** `zellij/e2e/nested.sh` "the sidebar lists the running sessions, the one on show marked", "Enter on a session's row shows that session", "and hands it the keyboard", "x on a team session's row ends it, once confirmed", "and the section lists the inner session alone"; the refusals and the failed end UNTESTED
 
+### ZT-015 `Alt [` / `Alt ]`: the previous or next session
+- **Behavior:** On a `zellij-noc.team` message whose trimmed payload is `next` or `previous`, with permissions granted, the panel MUST: while a move is under way (ZT-003), set the notice `still changing sessions` and do nothing else; otherwise read the running sessions anew (ZT-014) and take, in the Sessions section's order (the teams' sessions by name, then the inner session), the one after the session on show for `next` or before it for `previous`, wrapping around at either end; a session on show that is not listed counts as standing before the first. That session MUST be shown and given the keyboard as by the ShowSession intent (ZT-014). With no other session running the notice is `no other team session is running`. Any other payload is ignored. Sessions that are not running are not visited: `o` or `Enter` starts a team's session.
+- **Source:** `zellij/src/guest.rs` (`cycle_direction`, `cycled_session`, `cycle_session`); `zellij/src/main.rs` (`handle_pipe`, `PIPE_TEAM`); `zellij/config/layouts/noc-host.kdl`
+- **Decision:** D-055
+- **Verified by:** `zellij/src/guest.rs` `the_team_keys_cycle_through_the_running_sessions`; `zellij/e2e/nested.sh` "Alt-] shows the next running session", "and it has the keyboard", "Alt-[ shows the previous one, wrapping around"; the notices UNTESTED
+
 ### ZT-013 The tab a team's session came with
 - **Behavior:** A session is created with the first tab of its layout. When the panel moves to a team's session to open an agent, and the first snapshot with a client shows the session untouched (exactly one pane, not started with a command, not exited, in a tab with a name Zellij assigned), the panel MUST remember that tab and, at the first later snapshot that shows another tab, run `action close-tab-by-id <id>` in the session, provided the tab still holds exactly that one such pane under a name Zellij assigned; otherwise it MUST leave the tab for good. So a team's session holds its agents' tabs and nothing else. The inner session's own first tab is never closed, nor is the tab of a session shown with `o`.
 - **Source:** `zellij/src/guest.rs` (`untouched_tab`, `spare_tab_verdict`, `close_tab_args`, `on_guest_push`)
@@ -633,7 +641,7 @@ teams in Zellij is in [11-teams.md](11-teams.md).
 - **Verified by:** MANUAL: `make zellij-e2e` on a machine with no grant
 
 ### ZE-013 The checks
-- **Behavior:** The harness runs 58 checks in order, printing `ok    <name>` or `FAIL  <name>` for each:
+- **Behavior:** The harness runs 61 checks in order, printing `ok    <name>` or `FAIL  <name>` for each:
 
   | # | Check name | Asserts |
   |---|---|---|
@@ -684,17 +692,20 @@ teams in Zellij is in [11-teams.md](11-teams.md).
   | 45 | the sidebar lists the running sessions, the one on show marked | the Sessions title row ends `2`, and under it is `→ auth` |
   | 46 | Enter on a session's row shows that session | after `Tab`, `G` and `Enter` in the panel, the inner session has 1 client within 10 s |
   | 47 | and hands it the keyboard | host focus becomes the guest pane |
-  | 48 | x on a team session's row ends it, once confirmed | after `Tab`, `gg`, `x` and `y`, the team's session is not running within 10 s |
-  | 49 | and the section lists the inner session alone | the Sessions title row ends `1` |
-  | 50 | detaching the inner session's client detaches the host too | after `Ctrl g` (the inner session starts locked, ZX-040), `Ctrl o` and `d` typed into the inner session, host client count is 0 within 8 s |
-  | 51 | and the guest pane attaches to the inner session again | the inner session has 1 client within 8 s; the pair is then attached again |
-  | 52 | Alt-d detaches the host client | host client count is 0 |
-  | 53 | both sessions keep running | both listed and not `EXITED` |
-  | 54 | the inner client stays attached in the guest pane | inner client count is 1 |
-  | 55 | starting again attaches to the running pair | host client count is 1 within 10 s |
-  | 56 | the sidebar keeps the keyboard after a detach and re-attach | `Alt m`, then `3` s later (longer than the grab window) host focus is still the panel |
-  | 57 | and the inner session wears the away theme | row 1 colour equals the away reading of check 9 |
-  | 58 | ending the inner session ends the host session | after `kill-session <inner>`, the host is gone within 10 s (skipped with `--keep`) |
+  | 48 | Alt-] shows the next running session | after `Alt ]`, the team's session has 1 client within 10 s |
+  | 49 | and it has the keyboard | host focus is the guest pane |
+  | 50 | Alt-[ shows the previous one, wrapping around | after `Alt [`, the inner session has 1 client within 10 s |
+  | 51 | x on a team session's row ends it, once confirmed | after `Tab`, `gg`, `x` and `y`, the team's session is not running within 10 s |
+  | 52 | and the section lists the inner session alone | the Sessions title row ends `1` |
+  | 53 | detaching the inner session's client detaches the host too | after `Ctrl g` (the inner session starts locked, ZX-040), `Ctrl o` and `d` typed into the inner session, host client count is 0 within 8 s |
+  | 54 | and the guest pane attaches to the inner session again | the inner session has 1 client within 8 s; the pair is then attached again |
+  | 55 | Alt-d detaches the host client | host client count is 0 |
+  | 56 | both sessions keep running | both listed and not `EXITED` |
+  | 57 | the inner client stays attached in the guest pane | inner client count is 1 |
+  | 58 | starting again attaches to the running pair | host client count is 1 within 10 s |
+  | 59 | the sidebar keeps the keyboard after a detach and re-attach | `Alt m`, then `3` s later (longer than the grab window) host focus is still the panel |
+  | 60 | and the inner session wears the away theme | row 1 colour equals the away reading of check 9 |
+  | 61 | ending the inner session ends the host session | after `kill-session <inner>`, the host is gone within 10 s (skipped with `--keep`) |
 
   It ends with `nested: all checks passed` and exit `0`, or `nested: <N> check(s) failed` and exit `1`.
 - **Source:** `zellij/e2e/nested.sh`
@@ -786,7 +797,7 @@ confirmed by running it.
 
 **The outer session sees keys first.** A terminal delivers every key to the
 outermost Zellij. The host session clears the default bindings and binds only
-`Alt m`, `Alt o` and `Alt d`, so every other key is typed into the guest pane
+`Alt m`, `Alt o`, `Alt [`, `Alt ]` and `Alt d`, so every other key is typed into the guest pane
 and reaches the inner session, which keeps all of the user's own bindings.
 `nested_session_handling "never"` stops the host from taking over or zooming
 into the inner session. The cost is that the host never tells the inner client

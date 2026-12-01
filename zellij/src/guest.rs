@@ -263,6 +263,34 @@ pub fn team_session(guest: &str, team: &str) -> String {
     }
 }
 
+/// The direction a `zellij-noc.team` message asks for: `next` is true,
+/// `previous` false. Anything else is ignored.
+pub fn cycle_direction(payload: &str) -> Option<bool> {
+    match payload.trim() {
+        "next" => Some(true),
+        "previous" => Some(false),
+        _ => None,
+    }
+}
+
+/// The session after (or before) `on_show` among `sessions`, in the order
+/// the Sessions section lists them, wrapping around. `None` when there is no
+/// other session to go to.
+pub fn cycled_session(sessions: &[String], on_show: &str, forward: bool) -> Option<String> {
+    let others = sessions.iter().filter(|s| *s != on_show).count();
+    if others == 0 {
+        return None;
+    }
+    let len = sessions.len();
+    let next = match sessions.iter().position(|s| s == on_show) {
+        Some(i) if forward => (i + 1) % len,
+        Some(i) => (i + len - 1) % len,
+        None if forward => 0,
+        None => len - 1,
+    };
+    Some(sessions[next].clone())
+}
+
 /// Whether a session is one of the sessions of the inner session `guest`.
 pub fn is_inner_session(guest: &str, session: &str) -> bool {
     session == guest
@@ -1113,6 +1141,27 @@ impl State {
         }
     }
 
+    /// The `zellij-noc.team` pipe (`Alt ]` / `Alt [`): show the next or
+    /// previous running session of the pair, in the Sessions section's
+    /// order, and give it the keyboard. Ignored while a move is under way,
+    /// since the client is not yet in the session a request would go to.
+    pub fn cycle_session(&mut self, forward: bool) -> bool {
+        if !self.permissions_granted {
+            return false;
+        }
+        if self.guest.switching {
+            self.app.set_notice("still changing sessions");
+            return true;
+        }
+        self.list_sessions();
+        let names: Vec<String> = self.app.sessions.iter().map(|s| s.name.clone()).collect();
+        match cycled_session(&names, &self.guest.session, forward) {
+            Some(target) => self.show_and_focus(&target),
+            None => self.app.set_notice("no other team session is running"),
+        }
+        true
+    }
+
     /// Read which inner sessions are running, for the Sessions section:
     /// the pair's own among the sessions Zellij lists, and always the one
     /// on show, which Zellij may not list yet. Returns whether they changed.
@@ -1929,6 +1978,45 @@ mod tests {
         ] {
             assert_eq!(watch_host(bad), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn the_team_keys_cycle_through_the_running_sessions() {
+        assert_eq!(cycle_direction(" next\n"), Some(true));
+        assert_eq!(cycle_direction("previous"), Some(false));
+        assert_eq!(cycle_direction("keyboard"), None);
+        let names: Vec<String> = ["noc--api", "noc--auth", "noc"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            cycled_session(&names, "noc", true).as_deref(),
+            Some("noc--api")
+        );
+        assert_eq!(
+            cycled_session(&names, "noc--api", true).as_deref(),
+            Some("noc--auth")
+        );
+        assert_eq!(
+            cycled_session(&names, "noc--api", false).as_deref(),
+            Some("noc")
+        );
+        assert_eq!(
+            cycled_session(&names, "noc", false).as_deref(),
+            Some("noc--auth")
+        );
+        // The session on show is not listed yet: start at an end.
+        assert_eq!(
+            cycled_session(&names, "noc--new", true).as_deref(),
+            Some("noc--api")
+        );
+        assert_eq!(
+            cycled_session(&names, "noc--new", false).as_deref(),
+            Some("noc")
+        );
+        // Nowhere else to go.
+        assert_eq!(cycled_session(&names[2..], "noc", true), None);
+        assert_eq!(cycled_session(&[], "noc", false), None);
     }
 
     #[test]

@@ -836,6 +836,7 @@ Public API fields that are not modelled are silently ignored, e.g.
   ```text
   Alt-m       jump to list and back
   Alt-o       hide / show this panel
+  Alt-[ / ]   previous / next team
   Alt-d       detach both sessions
   ```
 

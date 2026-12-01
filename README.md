@@ -154,6 +154,7 @@ plugin: press `Alt m` to move to it and answer `y`.
 |---|---|
 | `Alt m` | Move the keyboard to the sidebar, or back to your session |
 | `Alt o` | Hide the sidebar, or show it |
+| `Alt [` / `Alt ]` | Show the previous / next team's session |
 | `Alt d` | Detach. Both sessions keep running; the start line attaches again |
 
 In the sidebar: `j`/`k` move, `Enter` opens the agent in a tab of your

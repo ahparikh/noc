@@ -511,9 +511,9 @@ independently with different interaction models.
 
 The plugin runs as a sidebar in a host session (`noc-host`) beside one guest
 pane that holds the user's own session (`noc`), attached nested. That is the
-only deployment. The host session sees every key first, binds three
+only deployment. The host session sees every key first, binds five
 (`Alt m` keyboard to the sidebar and back, `Alt o` hide or show the sidebar,
-`Alt d` detach) and passes everything else to the inner session unchanged.
+`Alt [` / `Alt ]` previous or next team's session, `Alt d` detach) and passes everything else to the inner session unchanged.
 The sidebar is selectable only while it has the keyboard, so the inner
 session's pane navigation never lands on it. The plugin opens and focuses
 agents in the inner session over the Zellij CLI, and follows them through
@@ -523,6 +523,11 @@ its relay there (D-078).
 tab, needs no per-tab layout repair and leaves the user's session exactly as
 they configured it. A plugin can act only on its own session, so the inner
 session is reached with `zellij --session <name> action …`.
+The team keys are brackets because they are free in the inner session
+(Zellij binds them only to swap layouts, rarely used beside a sidebar), they
+read as a direction, and unlike `Alt .` they take no key from a shell
+(readline's "last argument"). They visit running sessions only, in the
+Sessions section's order, so a key press never creates a session.
 **Consequence:** there is one code path to keep working. The plugin types a
 nested-session "focus gained" frame into the guest pane, which depends on
 Zellij's nested-session protocol.

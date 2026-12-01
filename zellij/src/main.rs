@@ -43,6 +43,8 @@ pub const CTX_TEAM_LEAVE: &str = "leave-team";
 
 /// Outer session: hand the keyboard to the panel, or back to the inner session.
 pub const PIPE_GRAB: &str = "zellij-noc.grab";
+/// Outer session: show the next or previous running session of the pair.
+pub const PIPE_TEAM: &str = "zellij-noc.team";
 /// Inner session: watch for a panel, or switch between the home and away
 /// themes.
 pub const PIPE_RELAY: &str = "zellij-noc.relay";
@@ -435,6 +437,10 @@ impl State {
                 self.toggle_keyboard();
                 false
             }
+            PIPE_TEAM => match message.payload.as_deref().and_then(guest::cycle_direction) {
+                Some(forward) => self.cycle_session(forward),
+                None => false,
+            },
             PIPE_CHANGED => {
                 self.on_registry_changed();
                 false

@@ -1,28 +1,28 @@
-# Written by packaging/homebrew-formula.sh when v0.4.0 was released. Do not edit.
+# Written by packaging/homebrew-formula.sh when v0.4.1 was released. Do not edit.
 class Noc < Formula
   desc "Registry and control plane for coding-agent conversations"
   homepage "https://github.com/ahparikh/noc"
-  version "0.4.0"
+  version "0.4.1"
 
   on_macos do
     on_arm do
-      url "https://github.com/ahparikh/noc/releases/download/v0.4.0/noc-darwin-arm64"
-      sha256 "07a3b35ba57d2ecd4f51db45b637489bfb3f07ff9bae81c910053e8cefd9388a"
+      url "https://github.com/ahparikh/noc/releases/download/v0.4.1/noc-darwin-arm64"
+      sha256 "43bcd2a313b014a9a5fce07857fb0fdcd1f6ce3f432b3769aaca23addc5c3a0b"
     end
     on_intel do
-      url "https://github.com/ahparikh/noc/releases/download/v0.4.0/noc-darwin-amd64"
-      sha256 "ce176d557ad38450e5a2d2cf8fad387147362ed04abedd3283b6f86d6c4c3901"
+      url "https://github.com/ahparikh/noc/releases/download/v0.4.1/noc-darwin-amd64"
+      sha256 "08af6e399858608f6f6bde3e9b96079d36411f30a2284fa69ffc45425661b226"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/ahparikh/noc/releases/download/v0.4.0/noc-linux-arm64"
-      sha256 "a4cc5747de02dd8399ff174aca8a85b774577714f6643eb9e93a32e9e7d80164"
+      url "https://github.com/ahparikh/noc/releases/download/v0.4.1/noc-linux-arm64"
+      sha256 "ea596b96013df441ad09fc473d5cb821b6da5dedbcc42efbcb47bdd0adacd3d5"
     end
     on_intel do
-      url "https://github.com/ahparikh/noc/releases/download/v0.4.0/noc-linux-amd64"
-      sha256 "1010821059984a476f6daee192e9bf722e51178b8e80ddf7dfb4a528230a6fb6"
+      url "https://github.com/ahparikh/noc/releases/download/v0.4.1/noc-linux-amd64"
+      sha256 "01e3bf7193d2bd6a3f3bcded00d33523083c497bfe1cad870e41278ef031e110"
     end
   end
 
@@ -42,7 +42,7 @@ class Noc < Formula
 
       The Zellij sidebar is set up once, in your own Zellij configuration,
       and loads its plugin by URL from the same release:
-        https://github.com/ahparikh/noc/releases/download/v0.4.0/zellij-noc.wasm
+        https://github.com/ahparikh/noc/releases/download/v0.4.1/zellij-noc.wasm
       See https://github.com/ahparikh/noc#zellij-sidebar
     EOS
   end

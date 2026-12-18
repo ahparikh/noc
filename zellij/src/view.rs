@@ -608,13 +608,13 @@ fn status_line(app: &ZellijNoc, theme: &Theme, cols: usize, marked: bool) -> Lin
         .into_iter()
         .find(|title| fits(title));
     let mut line = match title {
-        Some(title) => section_heading(theme, None, title, focused, cols - tail),
+        Some(title) => section_heading(theme, None, title, focused, app.away, cols - tail),
         None => Line::empty(),
     };
     let gap = cols.saturating_sub(line.width() + text.width() + marks);
     line = line
         .with(&" ".repeat(gap), Style::default())
-        .with(&text, Style::fg(theme.accent).bold());
+        .with(&text, rule_style(theme, app.away, true));
     if !marked || cols < marks {
         return line;
     }
@@ -1157,14 +1157,31 @@ fn agents_title(app: &ZellijNoc) -> String {
     format!("{AGENTS_TITLE} ({})", app.group_by.as_str())
 }
 
+/// The colour of a title row's rule and count: the accent while the panel
+/// has the keyboard, muted while it is away, as the rest of it then looks.
+fn rule_style(theme: &Theme, away: bool, bold: bool) -> Style {
+    let mut style = if away {
+        theme.muted_style()
+    } else {
+        let mut style = Style::fg(theme.accent);
+        style.dim = theme.dim;
+        style
+    };
+    style.bold = bold;
+    style
+}
+
 /// A section's title row: the title, then a rule to the edge of the pane. A
 /// section that closes has an arrow before it, down while it is open. The
-/// section that has the keys is in the accent colour, the others muted.
+/// section that has the keys is in the accent colour, the others muted, and
+/// while the panel is `away` (the keyboard is elsewhere) the rule and every
+/// title are muted.
 fn section_heading(
     theme: &Theme,
     open: Option<bool>,
     text: &str,
     focused: bool,
+    away: bool,
     cols: usize,
 ) -> Line {
     let arrow = match open {
@@ -1173,14 +1190,13 @@ fn section_heading(
         None => "",
     };
     let title = truncate(&format!("{arrow}{text}"), cols);
-    let style = if focused {
+    let style = if focused && !away {
         Style::fg(theme.accent).bold()
     } else {
         theme.muted_style().bold()
     };
     let rest = cols.saturating_sub(title.width() + 1);
-    let mut rule = Style::fg(theme.accent);
-    rule.dim = theme.dim;
+    let rule = rule_style(theme, away, false);
     Line::plain(&title, style).with(&format!(" {}", "\u{2500}".repeat(rest)), rule)
 }
 
@@ -1190,15 +1206,16 @@ fn counted_heading(
     open: Option<bool>,
     text: &str,
     focused: bool,
+    away: bool,
     cols: usize,
     count: usize,
 ) -> Line {
     let count = format!(" {count}");
     if cols < text.width() + 5 + count.width() {
-        return section_heading(theme, open, text, focused, cols);
+        return section_heading(theme, open, text, focused, away, cols);
     }
-    section_heading(theme, open, text, focused, cols - count.width())
-        .with(&count, Style::fg(theme.accent).bold())
+    section_heading(theme, open, text, focused, away, cols - count.width())
+        .with(&count, rule_style(theme, away, true))
 }
 
 /// What a session row says after the session's name: what its agents need,
@@ -1231,6 +1248,7 @@ fn session_lines(app: &ZellijNoc, theme: &Theme, cols: usize) -> Vec<Line> {
         Some(app.show_sessions),
         SESSIONS_TITLE,
         app.focus == Focus::Sessions,
+        app.away,
         cols,
         app.sessions.len(),
     )];
@@ -1420,6 +1438,7 @@ fn detail_section(app: &mut ZellijNoc, theme: &Theme, cols: usize, height: usize
             Some(false),
             DETAILS_TITLE,
             focused,
+            app.away,
             cols,
         )];
     }
@@ -1448,7 +1467,14 @@ fn detail_section(app: &mut ZellijNoc, theme: &Theme, cols: usize, height: usize
     } else {
         DETAILS_TITLE.to_string()
     };
-    let mut lines = vec![section_heading(theme, Some(true), &title, focused, cols)];
+    let mut lines = vec![section_heading(
+        theme,
+        Some(true),
+        &title,
+        focused,
+        app.away,
+        cols,
+    )];
     lines.extend(
         content
             .into_iter()
@@ -2033,6 +2059,35 @@ mod tests {
         assert_eq!(shown[3], "\u{2192} t7  no agents");
         assert_eq!(text[list], counted("\u{25be} Teams", "9"));
         assert!(text[list + 7].contains("Details"));
+    }
+
+    #[test]
+    fn the_title_rows_are_muted_while_the_keyboard_is_away() {
+        let mut app = app_with(TEAMS);
+        sessions(&mut app, &["noc", "noc--billing"], "noc");
+        let theme = Theme::default();
+        let accent = color_code(theme.accent, false);
+        let muted = color_code(theme.muted, false);
+        let rows = |raw: &[String]| -> Vec<String> {
+            let text = plain(raw);
+            ["Agents", "Teams", "Details"]
+                .iter()
+                .map(|title| {
+                    let at = text.iter().position(|l| l.contains(title)).unwrap();
+                    raw[at].clone()
+                })
+                .collect()
+        };
+        // With the keyboard: the rules and counts are in the accent colour.
+        for row in rows(&panel(&mut app, &theme, 40, 38)) {
+            assert!(row.contains(&format!("{accent}m \u{2500}")), "{row:?}");
+        }
+        // Away: no accent at all on any title row, the rule muted.
+        app.away = true;
+        for row in rows(&panel(&mut app, &theme, 40, 38)) {
+            assert!(!row.contains(&accent), "{row:?}");
+            assert!(row.contains(&format!("{muted}m \u{2500}")), "{row:?}");
+        }
     }
 
     #[test]

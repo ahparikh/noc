@@ -475,6 +475,9 @@ pub struct ZellijNoc {
     /// The list holds search results: every match is a row, Quiet agents
     /// are not folded into sections, and none is too old to show.
     pub flat: bool,
+    /// The keyboard is in the guest pane, not the panel: the title rows'
+    /// rules and counts are muted, so the panel looks unfocused.
+    pub away: bool,
     /// How the list is grouped; starts as the `group_by` setting.
     pub group_by: GroupBy,
     /// The team names behind `ListItem::Team`, in list order. The agents in
@@ -537,6 +540,7 @@ impl ZellijNoc {
             detail_of: String::new(),
             search: None,
             flat: false,
+            away: false,
             show_details: true,
             show_help: false,
             show_info: false,

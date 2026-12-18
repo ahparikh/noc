@@ -792,12 +792,15 @@ Public API fields that are not modelled are silently ignored, e.g.
   Teams rows end, after the rule and a space, with their count (accent,
   bold), so nothing but its rows is under a title. The title is bold, in
   the accent colour for the section that has the keys (ZK-035) and muted
-  for the others. Teams and Details close: their title starts with `▾ `
+  for the others. While Zellij reports that the guest pane has the keyboard
+  (the panel is away), every title, rule and count MUST be muted instead,
+  so the sidebar looks unfocused beside the session that has the keys; the
+  panel draws again when that changes. Teams and Details close: their title starts with `▾ `
   while open and `▸ ` while closed, and a closed section is its title row
   alone, so with both closed the list has every row but those two. The
   row the status dot is on, the footer, is recorded for clicks (ZK-028).
-- **Source:** `zellij/src/view.rs` (render, section_heading)
-- **Verified by:** `zellij/src/view.rs` the_panel_is_three_titled_sections, the_section_with_the_keys_shows_its_selection_and_its_details, renders_colored_grouped_master_detail_panel_within_bounds (status between list and details), renders_keyboard_help_on_request (status above the footer; no title). The other tests of `view.rs` read the panel with its first row moved to under the list, so their rows count from the first row of the list
+- **Source:** `zellij/src/view.rs` (render, section_heading, rule_style); `zellij/src/main.rs` (on_pane_update, `away`)
+- **Verified by:** `zellij/src/view.rs` the_panel_is_three_titled_sections, the_section_with_the_keys_shows_its_selection_and_its_details, the_title_rows_are_muted_while_the_keyboard_is_away, renders_colored_grouped_master_detail_panel_within_bounds (status between list and details), renders_keyboard_help_on_request (status above the footer; no title). The other tests of `view.rs` read the panel with its first row moved to under the list, so their rows count from the first row of the list
 
 ### 3.2 Help, empty and error states
 

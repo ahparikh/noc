@@ -404,10 +404,15 @@ impl State {
         self.follow_details_window();
         self.sync_panel_selectable();
         self.signal_keyboard_moves();
-        if self.panel_has_keyboard() {
+        let has = self.panel_has_keyboard();
+        if has {
             self.followed_agent = None;
         }
-        self.follow_shown_session()
+        // Away only once Zellij says the guest pane has the keyboard.
+        let away = self.guest_has_keyboard() == Some(true);
+        let away_changed = self.app.away != away;
+        self.app.away = away;
+        self.follow_shown_session() | away_changed
     }
 
     fn on_panel_tick(&mut self) -> bool {

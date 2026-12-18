@@ -99,6 +99,9 @@ pub struct GuestState {
     pub pending_open: Option<String>,
     /// New agents, to be put in the team of the session they started in.
     pub new_agents: NewAgents,
+    /// Panes of agents moved to another team's session, to be closed in
+    /// their old session once no move of the client is under way (ZT-018).
+    pub pending_close: Vec<(String, u32)>,
     /// Zellij has said that the client is in `session` since the move began.
     pub landed: bool,
     /// The move is to a session that was not running: it is being created,
@@ -831,6 +834,62 @@ pub fn respawned_agent_pane(
         .map(|p| p.id)
 }
 
+/// What becomes of an agent's pane when the agent changes team (ZT-018).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PaneMove {
+    /// Not open in a pane noc opened, or already in the new team's session.
+    Stay,
+    /// Close pane `pane` in session `from` and open the agent in its team's.
+    Go { from: String, pane: u32 },
+    /// Closing the pane would end the agent: it stays where it is.
+    Refuse { from: String },
+}
+
+/// Where an agent that now belongs to `team` is open, and whether its pane
+/// moves. `sessions` are the sessions' last snapshots and the panes the
+/// panel opened in each, the session on show first. Only a pane noc opened
+/// for the agent moves, and only when closing it ends a client and not the
+/// agent: a Claude background session, or a pane whose client has exited.
+pub fn agent_move(
+    agent: &Agent,
+    team: &str,
+    guest: &str,
+    sessions: &[(&str, &GuestSnapshot, &BTreeMap<String, LaunchedPane>)],
+    noc_bin: &str,
+) -> PaneMove {
+    let target = team_session(guest, team);
+    for (session, snapshot, launched) in sessions {
+        let Some(pane) = respawned_agent_pane(agent, snapshot, launched, noc_bin) else {
+            continue;
+        };
+        if *session == target {
+            return PaneMove::Stay;
+        }
+        let exited = snapshot.panes.iter().any(|p| p.id == pane && p.exited);
+        let background = agent.provider == "claude" && agent.source_kind == "background";
+        return if exited || background {
+            PaneMove::Go {
+                from: session.to_string(),
+                pane,
+            }
+        } else {
+            PaneMove::Refuse {
+                from: session.to_string(),
+            }
+        };
+    }
+    PaneMove::Stay
+}
+
+pub fn close_pane_args(pane: u32) -> Vec<String> {
+    strings(&[
+        "action",
+        "close-pane",
+        "--pane-id",
+        &format!("terminal_{pane}"),
+    ])
+}
+
 /// `action new-pane` attaching to `agent_id` in place of pane `pane`, which
 /// is closed.
 pub fn replace_pane_args(
@@ -1477,6 +1536,7 @@ impl State {
                 redraw = true;
             }
         }
+        self.close_pending_panes();
         redraw
     }
 
@@ -1675,6 +1735,75 @@ impl State {
             &agent.id,
         );
         self.guest_run(args, None);
+    }
+
+    /// The agent changed team in the sidebar (ZT-018): a pane noc opened
+    /// for it in another session is closed there, and the agent is opened in
+    /// its new team's session as `Enter` does.
+    pub fn guest_move_agent(&mut self, agent_id: &str, team: &str) {
+        let Some(agent) = self.app.agents.iter_mut().find(|a| a.id == agent_id) else {
+            return;
+        };
+        // The next snapshot says so too; until then `Enter` must not take
+        // the agent back to its old team's session.
+        agent.team = team.to_string();
+        let agent = agent.clone();
+        let on_show = self.guest.session.clone();
+        let mut sessions: Vec<(&str, &GuestSnapshot, &BTreeMap<String, LaunchedPane>)> = Vec::new();
+        if let Some(snapshot) = &self.guest.snapshot {
+            sessions.push((&on_show, snapshot, &self.guest.launched));
+        }
+        for (name, kept) in &self.guest.sessions {
+            if let Some(snapshot) = &kept.snapshot {
+                sessions.push((name, snapshot, &kept.launched));
+            }
+        }
+        let verdict = agent_move(
+            &agent,
+            team,
+            &self.config.guest_session,
+            &sessions,
+            &self.config.noc_bin,
+        );
+        match verdict {
+            PaneMove::Stay => {}
+            PaneMove::Refuse { from } => self.app.set_notice(format!(
+                "{} stays open in {}: closing its pane would end it",
+                agent.title(),
+                team_label(&from)
+            )),
+            PaneMove::Go { from, pane } => {
+                // Forget the pane, so it is not found and focused again.
+                let (snapshot, launched) = if from == on_show {
+                    (self.guest.snapshot.as_mut(), &mut self.guest.launched)
+                } else {
+                    let kept = self.guest.sessions.entry(from.clone()).or_default();
+                    (kept.snapshot.as_mut(), &mut kept.launched)
+                };
+                if let Some(snapshot) = snapshot {
+                    snapshot.panes.retain(|p| p.id != pane);
+                }
+                launched.remove(&agent.id);
+                self.guest.pending_close.push((from, pane));
+                self.guest_open_agent(&agent);
+                self.close_pending_panes();
+            }
+        }
+    }
+
+    /// Close the panes of moved agents, unless the client is being moved:
+    /// closing the last pane of the session it is leaving would end that
+    /// session under it.
+    pub fn close_pending_panes(&mut self) {
+        if self.guest.switching {
+            return;
+        }
+        for (session, pane) in std::mem::take(&mut self.guest.pending_close) {
+            run(
+                &guest_run_command(&session, "", &close_pane_args(pane)),
+                ctx(CTX_HOST_ACTION),
+            );
+        }
     }
 
     /// After a respawn (ZT-017): the agent's old pane in the session on show
@@ -2492,6 +2621,79 @@ mod tests {
         assert_eq!(
             replace_pane_args(5, None, "noc", "a1")[6..],
             ["--close-on-exit", "--", "noc", "attach", "a1"]
+        );
+    }
+
+    #[test]
+    fn an_agent_that_changes_team_moves_its_pane_when_that_ends_only_a_client() {
+        let agent = |kind: &str| {
+            parse_agent(&format!(
+                r#"{{"id":"a1","provider":"claude","source_kind":"{kind}"}}"#
+            ))
+            .unwrap()
+        };
+        let background = agent("background");
+        let interactive = agent("cli");
+        let holding = |session: &str, command: &str, exited: bool| GuestSnapshot {
+            session: session.to_string(),
+            clients: 1,
+            focused: None,
+            panes: vec![ScanPane {
+                id: 7,
+                terminal_command: Some(command.to_string()),
+                exited,
+                ..ScanPane::default()
+            }],
+        };
+        let none = BTreeMap::new();
+        let inner = holding("noc", "noc attach a1", false);
+        let auth = holding("noc--auth", "noc attach a1", false);
+        let moved = |agent: &Agent, team: &str, sessions: &[(&str, &GuestSnapshot)]| {
+            let sessions: Vec<_> = sessions.iter().map(|(n, s)| (*n, *s, &none)).collect();
+            agent_move(agent, team, "noc", &sessions, "noc")
+        };
+        // Into a team: its pane in the inner session moves to the team's.
+        assert_eq!(
+            moved(&background, "auth", &[("noc", &inner)]),
+            PaneMove::Go {
+                from: "noc".to_string(),
+                pane: 7
+            }
+        );
+        // Out of a team, from a session that is not on show.
+        let other = holding("noc", "zsh", false);
+        assert_eq!(
+            moved(&background, "", &[("noc", &other), ("noc--auth", &auth)]),
+            PaneMove::Go {
+                from: "noc--auth".to_string(),
+                pane: 7
+            }
+        );
+        // Already where its team is, or not open in a pane noc opened.
+        assert_eq!(
+            moved(&background, "auth", &[("noc--auth", &auth)]),
+            PaneMove::Stay
+        );
+        assert_eq!(
+            moved(&background, "auth", &[("noc", &other)]),
+            PaneMove::Stay
+        );
+        // Closing an interactive session's live pane would end it.
+        assert_eq!(
+            moved(&interactive, "auth", &[("noc", &inner)]),
+            PaneMove::Refuse {
+                from: "noc".to_string()
+            }
+        );
+        // Its exited pane moves.
+        let exited = holding("noc", "noc attach a1", true);
+        assert!(matches!(
+            moved(&interactive, "auth", &[("noc", &exited)]),
+            PaneMove::Go { .. }
+        ));
+        assert_eq!(
+            close_pane_args(7),
+            ["action", "close-pane", "--pane-id", "terminal_7"]
         );
     }
 

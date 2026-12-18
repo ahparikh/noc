@@ -416,6 +416,8 @@ impl State {
         self.sync_panel_selectable();
         let mut redraw = self.permissions_granted && self.read_shown_session();
         self.start_guest();
+        // A move that gave up leaves no push to close moved panes on.
+        self.close_pending_panes();
         redraw |= self.list_sessions_if_due();
         redraw |= self.watch_guest();
         self.watch_registry();

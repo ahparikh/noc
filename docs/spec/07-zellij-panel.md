@@ -1742,7 +1742,7 @@ afterwards are specified in [08-zellij-host.md](08-zellij-host.md).
   prompt closes and the panel MUST run `<noc_bin> team set <team> <id>`
   with context `zellij-noc=join-team`, `zellij-noc-agent=<id>`,
   `zellij-noc-title=<team>`; a team that does not exist yet is made by
-  that command. On exit 0 the notice is `joined <team>`; otherwise
+  that command. On exit 0 the notice is `joined <team>`, and the agent's pane follows it to the team's session ([08-zellij-host.md](08-zellij-host.md) ZT-018); otherwise
   `could not join the team: <compacted stderr>`, or `could not join the
   team` when stderr is empty. Either way a registry poll starts at once
   (ZK-014 conditions). The selection follows the agent by id (ZG-008), so
@@ -1757,7 +1757,8 @@ afterwards are specified in [08-zellij-host.md](08-zellij-host.md).
   `not in a team`. Otherwise it MUST run `<noc_bin> team clear <id>`, with
   no confirmation, with context `zellij-noc=leave-team`,
   `zellij-noc-agent=<id>`, `zellij-noc-title=<team>`. On exit 0 the notice
-  is `left <team>`; otherwise `could not leave the team: <compacted
+  is `left <team>`, and the agent's pane follows it to the inner session
+  ([08-zellij-host.md](08-zellij-host.md) ZT-018); otherwise `could not leave the team: <compacted
   stderr>`, or `could not leave the team` when stderr is empty. Either way
   a registry poll starts at once.
 - **Source:** `zellij/src/panel.rs` (request_leave_team, run_intent, team_clear_argv, team_result_notice, on_team_result)

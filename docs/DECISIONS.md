@@ -1392,7 +1392,7 @@ beside an agent is the one you want when you look at it. Zellij cannot move
 a tab between sessions, and a tab may hold work worth keeping after the
 agent is gone.
 **Consequence:** changing an agent's team changes where it is listed, not
-where it is open. Two agents side by side in one tab is still allowed, and
+where it is open, except for the pane D-091 moves. Two agents side by side in one tab is still allowed, and
 such a tab belongs to neither.
 
 ### D-013: completion is separate and reversible *(planned)*
@@ -1444,3 +1444,24 @@ Not decided, and not blocking current work:
 | D-001 | Folded into D-021 |
 | D-045 | Folded into D-046 |
 | D-037, D-052, D-053 | Folded into D-055 and D-056 |
+
+### D-091: a team change moves the agent's pane, when that ends only a client
+
+When the sidebar puts an agent in a team or takes it out, a pane noc
+opened for it (`noc attach`) in another session is closed there and the
+agent is opened in its new team's session, as `Enter` does. Only a Claude
+background session's live pane moves; a live pane of any other agent
+stays, with a notice.
+
+**Why:** a session per team is a view of a team, and an agent that left it
+but stays open there makes the view wrong; finding it and closing the old
+pane by hand was the chore. Zellij cannot move a pane between sessions, so
+moving is closing and opening. For a background session that is free: the
+pane is a client, and the session runs on. For an interactive one, closing
+the pane ends the process, and possibly a turn in progress, so it is not
+done for the user.
+**Consequence:** the new team's session comes on show, so a team change
+takes you to the agent. Other panes of the agent's old tab (a shell in its
+worktree) stay behind. The old pane is closed only once the client has
+left its session, so closing a session's last pane cannot end it under the
+client.

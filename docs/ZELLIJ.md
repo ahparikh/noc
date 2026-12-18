@@ -156,6 +156,12 @@ fails instead, its message goes with the pane; open the agent again with
 | `n` | Rename the agent |
 | `t` | Put the agent in a team: type a name (`Tab` completes to an existing team), `Enter` joins it, making the team if it is new |
 | `T` | Take the agent out of its team |
+
+When `t` or `T` moves an agent to another team, a pane the sidebar opened
+for it moves too: it is opened in the new team's session (which comes on
+show) and closed in the old one. That is safe for a Claude background
+session, whose pane is only a window onto it; any other agent's live pane
+stays where it is, since closing it would end the agent.
 | `x` | Stop the agent (asks `y`/`n`) |
 | `r` | Respawn the agent (asks `y`/`n`): restart a Claude background session so it runs the Claude version installed now, with its conversation kept. Its pane in the session on show is replaced by a new one attached to it, which gets the keyboard; when it has none there, it is opened as `Enter` would |
 | `R` | Refresh |

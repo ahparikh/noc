@@ -793,6 +793,11 @@ impl State {
         let team = context.get(KEY_TITLE).cloned().unwrap_or_default();
         self.app
             .set_notice(team_result_notice(joined, exit, &lossy(stderr), &team));
+        if exit == Some(0) {
+            if let Some(id) = context.get(KEY_AGENT).cloned() {
+                self.guest_move_agent(&id, if joined { &team } else { "" });
+            }
+        }
         self.refresh();
         true
     }

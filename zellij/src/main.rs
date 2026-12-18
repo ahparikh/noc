@@ -304,7 +304,13 @@ impl State {
                 false
             }
             Event::Key(key) => self.handle_key(&key),
-            Event::Mouse(Mouse::LeftClick(row, _)) => self.app.click(row),
+            Event::Mouse(Mouse::LeftClick(row, _)) => {
+                let (redraw, check) = self.app.click(row);
+                if check {
+                    self.check_for_update_now();
+                }
+                redraw
+            }
             _ => false,
         }
     }

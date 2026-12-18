@@ -299,7 +299,11 @@ looks focused.
 This is on as shipped, with the pair in `themes/noc-blue.kdl`: `noc-blue`
 (Catppuccin Mocha with a blue accent) and `noc-blue-away`. It means your
 session wears `noc-blue` inside the pair, whatever `theme` your `config.kdl`
-names. To turn dimming off, comment out `home_theme` and `away_theme` in
+names. Zellij's status bar at the bottom is painted in the theme's
+background (`text_unselected`, `#1e1e2e` in `noc-blue`), while noc's tab
+bar and your panes show the terminal's own; set your terminal's background
+to the same colour (in Ghostty, `background = #1e1e2e`) and they match.
+To turn dimming off, comment out `home_theme` and `away_theme` in
 the plugin block of `noc-host.kdl`. To dim with your own theme instead:
 
 1. In your theme file, copy your theme's block and name the copy

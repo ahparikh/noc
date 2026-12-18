@@ -68,6 +68,8 @@ pub const NO_TEAM: &str = "no-team";
 pub const INNER_LAYOUT: &str = "noc-inner";
 pub const CTX_HOST_ACTION: &str = "host-action";
 pub const KEY_GUEST_AGENT: &str = "zellij-noc-guest-agent";
+/// Set on the reopening of a respawned agent (ZT-017).
+pub const KEY_REOPEN: &str = "zellij-noc-reopen";
 
 /// Zellij's nested-session "focus gained" frame, `ESC P 26661 n SgA= ESC \`.
 /// The host session never descends into the inner one, so it never sends
@@ -773,7 +775,13 @@ pub fn new_tab_args(name: &str, cwd: Option<&str>, noc_bin: &str, agent_id: &str
     if let Some(cwd) = cwd {
         args.extend(strings(&["--cwd", cwd]));
     }
-    args.extend(strings(&["--", noc_bin, "attach", agent_id]));
+    args.extend(strings(&[
+        "--close-on-exit",
+        "--",
+        noc_bin,
+        "attach",
+        agent_id,
+    ]));
     args
 }
 
@@ -791,7 +799,13 @@ pub fn run_pane_args(
     if stacked {
         args.push("--stacked".to_string());
     }
-    args.extend(strings(&["--", noc_bin, "attach", agent_id]));
+    args.extend(strings(&[
+        "--close-on-exit",
+        "--",
+        noc_bin,
+        "attach",
+        agent_id,
+    ]));
     args
 }
 
@@ -836,7 +850,13 @@ pub fn replace_pane_args(
     if let Some(cwd) = cwd {
         args.extend(strings(&["--cwd", cwd]));
     }
-    args.extend(strings(&["--", noc_bin, "attach", agent_id]));
+    args.extend(strings(&[
+        "--close-on-exit",
+        "--",
+        noc_bin,
+        "attach",
+        agent_id,
+    ]));
     args
 }
 
@@ -1524,6 +1544,18 @@ impl State {
         context: &BTreeMap<String, String>,
     ) -> bool {
         self.guest.last_watch = None;
+        if exit != Some(0) && context.contains_key(KEY_REOPEN) {
+            // The old pane closed with its client before it could be
+            // replaced: open the agent as Enter does.
+            let agent = context
+                .get(KEY_GUEST_AGENT)
+                .and_then(|id| self.app.agents.iter().find(|a| &a.id == id))
+                .cloned();
+            if let Some(agent) = agent {
+                self.guest_open_agent(&agent);
+                return true;
+            }
+        }
         if exit != Some(0) {
             let detail = compact_error(&String::from_utf8_lossy(stderr));
             self.app.set_notice(format!(
@@ -1676,6 +1708,7 @@ impl State {
         command.extend(args);
         let mut context = ctx(CTX_OPEN);
         context.insert(KEY_GUEST_AGENT.to_string(), agent.id.clone());
+        context.insert(KEY_REOPEN.to_string(), "1".to_string());
         run(&command, context);
     }
 
@@ -2449,6 +2482,7 @@ mod tests {
                 "terminal_5",
                 "--cwd",
                 "/w",
+                "--close-on-exit",
                 "--",
                 "/bin/noc",
                 "attach",
@@ -2457,7 +2491,7 @@ mod tests {
         );
         assert_eq!(
             replace_pane_args(5, None, "noc", "a1")[6..],
-            ["--", "noc", "attach", "a1"]
+            ["--close-on-exit", "--", "noc", "attach", "a1"]
         );
     }
 
@@ -2599,13 +2633,32 @@ mod tests {
         assert_eq!(
             new_tab_args("Alpha", Some("/tmp/x"), "/bin/noc", "a1"),
             [
-                "action", "new-tab", "--name", "Alpha", "--cwd", "/tmp/x", "--", "/bin/noc",
-                "attach", "a1"
+                "action",
+                "new-tab",
+                "--name",
+                "Alpha",
+                "--cwd",
+                "/tmp/x",
+                "--close-on-exit",
+                "--",
+                "/bin/noc",
+                "attach",
+                "a1"
             ]
         );
         assert_eq!(
             new_tab_args("Alpha", None, "noc", "a1"),
-            ["action", "new-tab", "--name", "Alpha", "--", "noc", "attach", "a1"]
+            [
+                "action",
+                "new-tab",
+                "--name",
+                "Alpha",
+                "--close-on-exit",
+                "--",
+                "noc",
+                "attach",
+                "a1"
+            ]
         );
         assert_eq!(
             run_pane_args("Alpha", None, true, "noc", "a1"),
@@ -2614,6 +2667,7 @@ mod tests {
                 "--name",
                 "NOC: Alpha",
                 "--stacked",
+                "--close-on-exit",
                 "--",
                 "noc",
                 "attach",
@@ -2628,6 +2682,7 @@ mod tests {
                 "NOC: Alpha",
                 "--cwd",
                 "/w",
+                "--close-on-exit",
                 "--",
                 "noc",
                 "attach",

@@ -218,7 +218,7 @@ check "guest pane keeps exactly one client on the inner session" \
 check "the keyboard starts in the inner session" wait_for 5 host_focus_is "$GUEST"
 # noc-inner.kdl puts noc's bar in place of Zellij's.
 check "inner session's tab bar is noc's, with the agent button" \
-	wait_for 10 sh -c "tmux capture-pane -p -t '$TMUX_SESSION' | sed -n 1p | grep -q -F '+ agent'"
+	wait_for 10 sh -c "tmux capture-pane -p -t '$TMUX_SESSION' | sed -n 1p | grep -q -F '🤖'"
 check "the inner session's tab bar names no team" bar_says no-team
 
 # The inner session starts locked (inner_mode in the host layout): Zellij's

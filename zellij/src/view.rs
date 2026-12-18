@@ -150,7 +150,7 @@ impl Style {
     }
 }
 
-fn color_code(color: PaletteColor, background: bool) -> String {
+pub fn color_code(color: PaletteColor, background: bool) -> String {
     let base = if background { 48 } else { 38 };
     match color {
         PaletteColor::EightBit(n) => format!("{base};5;{n}"),

@@ -145,6 +145,12 @@ In the sidebar (after `Alt m`):
 | `h` | Close a Quiet section; when grouped by team, fold the team |
 | `v` | Group the list by team, or by status again |
 | `p` / `s` | Open the agent as a pane / a stacked pane in the current inner tab |
+
+A pane the sidebar opens for an agent (with `Enter`, `p`, `s` or a respawn)
+closes when its client exits, for instance when you quit Claude with
+`Ctrl c`: there is no "exited" pane left to close by hand. If `noc attach`
+fails instead, its message goes with the pane; open the agent again with
+`p` to see it, or run `noc attach <id>` in a shell.
 | `w` | Open a shell in the agent's worktree |
 | `D` / `d` | Close the Details section to its title, or open it again / open the details window (closing it returns you to the sidebar) |
 | `n` | Rename the agent |
@@ -365,16 +371,17 @@ from this same file, so everything in it applies to them too.
 The first tab of `layouts/noc-inner.kdl` has noc's tab bar in place of
 Zellij's: the plugin again, with `role "bar"`. It starts with the team whose
 session is on show (`no-team` in `noc`), then shows the tabs as Zellij's bar
-does, and ends with an `+ agent` button. A click on a tab goes to it; a
-click on `+ agent` opens a pane running `claude` in the directory of the
-focused pane, which is where a new terminal pane would start. To run
-something else, set `agent_command` in the bar's block (`agent_command
-"claude --model opus"`). For Zellij's own bar, put back
+does, and ends with two buttons. A click on a tab goes to it. `+` opens a
+shell and `🤖` a pane running `claude`, both in the directory of the
+focused pane, which is where a new terminal pane would start; the agent's
+pane closes when `claude` exits. To run something else, set
+`agent_command` in the bar's block (`agent_command "claude --model
+opus"`). For Zellij's own bar, put back
 `plugin location="tab-bar"`.
 
 An agent started in a team's session joins that team: the sidebar sees a
 new agent in no team whose terminal is in `noc--<team>` and runs
-`noc team set <team> <id>` for it. That covers the `+ agent` button and
+`noc team set <team> <id>` for it. That covers the `🤖` button and
 `claude` (or `codex`) typed in any pane of the session. It happens once,
 within half a minute of the agent's first appearance, so taking an agent
 out of the team afterwards sticks. Agents started with `noc spawn` have no

@@ -1015,6 +1015,20 @@ place in the tab and puts the user back in the agent in one step.
 **Consequence:** a pane of the agent in a session that is not on show is
 left as it is.
 
+### D-090: agent panes close when the agent exits
+
+Every pane noc opens for an agent (the sidebar's `Enter`, `p`, `s`, the
+reopening after a respawn, and the bar's `🤖`) is opened with Zellij's
+`--close-on-exit`.
+
+**Why:** quitting Claude with `Ctrl c` left Zellij's exited-command pane
+behind, which took a second `Ctrl c` to close; nobody re-runs an agent
+from that pane, since the sidebar opens it again. The bar's button runs
+the CLI because the plugin API cannot open a pane that closes on exit.
+**Consequence:** when `noc attach` fails, its message disappears with the
+pane. A respawn whose old client exits first finds the pane gone, and the
+sidebar then opens the agent as `Enter` does.
+
 ### D-084: the host session starts the inner session, and every session comes up one way
 
 The guest pane's loop waits for a line before it starts the inner session,

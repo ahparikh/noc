@@ -2655,8 +2655,10 @@ mod tests {
         assert_eq!(app.status_row, Some(39));
         assert!(closed[39].ends_with('\u{25cf}'));
         // A click elsewhere does nothing; on the footer it opens the box.
-        assert!(!app.click(0));
-        assert!(app.click(39) && app.show_info);
+        assert_eq!(app.click(0), (false, false));
+        // Opening the box asks for a release check.
+        assert_eq!(app.click(39), (true, true));
+        assert!(app.show_info);
         let open = plain(&panel(&mut app, &Theme::default(), 40, 38));
         assert_eq!(open.len(), 40);
         assert!(open.iter().all(|l| l.width() == 38));
@@ -2679,8 +2681,12 @@ mod tests {
         assert_eq!(open[..35], closed[..35]);
         assert_eq!(open[39], closed[39]);
         // A click anywhere else closes it; so does a second click on the row.
-        assert!(app.click(2) && !app.show_info);
-        assert!(app.click(39) && app.click(39) && !app.show_info);
+        assert_eq!(app.click(2), (true, false));
+        assert!(!app.show_info);
+        // Closing it does not.
+        assert_eq!(app.click(39), (true, true));
+        assert_eq!(app.click(39), (true, false));
+        assert!(!app.show_info);
         // A pane too short for a footer has the dot on its first row.
         let short = plain(&panel(&mut app, &Theme::default(), 2, 38));
         assert_eq!(app.status_row, Some(0));

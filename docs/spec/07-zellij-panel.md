@@ -1789,10 +1789,13 @@ afterwards are specified in [08-zellij-host.md](08-zellij-host.md).
 - **Behavior:** A left click on the row the status dot is on (the footer,
   or the first row of a pane without one) MUST open the status box
   (ZR-034), or close it when it is open; a left click on any
-  other row closes it. `i` toggles it. `Esc` closes it before it closes
+  other row closes it. A click that opens the box MUST also check for a
+  newer release at once, as `u` does (ZK-027), so
+  the box and the status line say what is out now; closing it checks
+  nothing, and neither does `i`. `i` toggles it. `Esc` closes it before it closes
   help or ends a search. The click works whichever pane has the keyboard,
   and does not move the keyboard.
-- **Source:** `zellij/src/app.rs` (click, toggle_info); `zellij/src/panel.rs` (process_key); `zellij/src/main.rs` (update_panel)
+- **Source:** `zellij/src/app.rs` (click, toggle_info); `zellij/src/panel.rs` (process_key); `zellij/src/main.rs` (update_panel); `zellij/src/update.rs` (check_for_update_now)
 - **Verified by:** `zellij/src/view.rs` the_status_box_hangs_under_the_status_line_and_a_click_toggles_it; `zellij/src/panel.rs` i_opens_the_status_box_and_esc_closes_it_first; MANUAL: click the status line while the keyboard is in the inner session
 
 #### ZK-024 `/`: begin a search

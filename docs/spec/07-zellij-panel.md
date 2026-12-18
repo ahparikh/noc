@@ -783,16 +783,16 @@ Public API fields that are not modelled are silently ignored, e.g.
 
 #### ZR-033 Layout: three titled sections
 - **Behavior:** The panel has three sections, each under its title row:
-  Agents, Sessions and Details. From the top it MUST show: the status
+  Agents, Teams and Details. From the top it MUST show: the status
   line, which is the Agents title row (ZR-002); the body (the agent list,
   or the help view, or the empty state), cut or padded with empty lines to
-  fill the rows the rest leaves; the Sessions section (ZR-038); the Details
+  fill the rows the rest leaves; the Teams section (ZR-038); the Details
   section (ZR-022); and the footer (ZR-004). A title row is the title, a
   space, and `─` to the edge of the pane (accent, dim); the Agents and
-  Sessions rows end, after the rule and a space, with their count (accent,
+  Teams rows end, after the rule and a space, with their count (accent,
   bold), so nothing but its rows is under a title. The title is bold, in
   the accent colour for the section that has the keys (ZK-035) and muted
-  for the others. Sessions and Details close: their title starts with `▾ `
+  for the others. Teams and Details close: their title starts with `▾ `
   while open and `▸ ` while closed, and a closed section is its title row
   alone, so with both closed the list has every row but those two. The
   row the status dot is on, the footer, is recorded for clicks (ZK-028).
@@ -818,9 +818,9 @@ Public API fields that are not modelled are silently ignored, e.g.
   p / s       pane / stacked pane here
   w           shell in its worktree
   o           show its team's session
-  Tab         agents / sessions
+  Tab         agents / teams
   Shift-Tab   into the details, and out
-  S           close / open sessions
+  S           close / open teams
   D           close / open details
   d           details window
   n           rename agent
@@ -879,7 +879,7 @@ Public API fields that are not modelled are silently ignored, e.g.
 
 #### ZR-008 How the rows are shared
 - **Behavior:** With `available = rows - 2` (the status line and the
-  footer), and only when the list is not empty: the Sessions
+  footer), and only when the list is not empty: the Teams
   section takes its rows first, when there are sessions to list and
   `available >= 14`: its title row, and while it is open one row a session,
   at most 5, and an empty row. Of the `shared` rows left, the Details section takes
@@ -1190,12 +1190,12 @@ Public API fields that are not modelled are silently ignored, e.g.
 - **Source:** `zellij/src/view.rs` (agent_detail_lines, append_preview)
 - **Verified by:** `zellij/src/view.rs` renders_colored_grouped_master_detail_panel_within_bounds; `zellij/src/view.rs` details_window_shows_full_identifiers_and_a_confirmation_prompt_shows_in_the_panel
 
-#### ZR-038 The Sessions section
+#### ZR-038 The Teams section
 - **Behavior:** The section lists the running inner sessions
   ([08-zellij-host.md](08-zellij-host.md) ZT-014): the teams' sessions by
   name, then the inner session itself. It is drawn when there is a session
   to list, the list is not empty, help is off and `available >= 14`
-  (ZR-008). It is its title row `Sessions`, which ends with the number of sessions
+  (ZR-008). It is its title row `Teams`, which ends with the number of sessions
   (ZR-033), and while it is open one row a session, at most 5, and an empty row under them. The rows
   are windowed starting at
   `min(selected - 2 (saturating), sessions - 5 (saturating))` so the
@@ -1208,7 +1208,7 @@ Public API fields that are not modelled are silently ignored, e.g.
   agent is in that team. While the list holds search results, which are not
   every agent, nothing follows the label. The label is in the `text`
   colour and the rest muted. The selected row is highlighted like a list
-  row (ZR-015) while Sessions has the keys, or had them before Details
+  row (ZR-015) while Teams has the keys, or had them before Details
   did; likewise the selected agent's row is highlighted only while Agents
   has them, or had them before Details did.
 - **Source:** `zellij/src/view.rs` (session_lines, session_summary, agent_list_lines); `zellij/src/app.rs` (set_sessions, sessions_shown, session_label, session_counts)
@@ -1317,9 +1317,9 @@ afterwards are specified in [08-zellij-host.md](08-zellij-host.md).
 | `s` | agent row | open the agent stacked in the inner session (ZK-011) |
 | `w` | agent row | shell in its workspace, in the inner session (ZK-012) |
 | `o` | agent row, team heading or its Quiet row | show that team's session (ZK-034) |
-| `Tab` | — | give the keys to the other list, Agents or Sessions (ZK-035) |
+| `Tab` | — | give the keys to the other list, Agents or Teams (ZK-035) |
 | `Shift Tab` | — | give the keys to the Details section, or back to its list (ZK-035) |
-| `S` | — | close the Sessions section to its title, or open it (ZK-035) |
+| `S` | — | close the Teams section to its title, or open it (ZK-035) |
 | `d` | agent row | floating details window (ZK-013) |
 | `R` | poll transport | refresh now (ZK-014) |
 | `x` | stoppable agent row | ask `Stop {title}?  y / n` (ZK-016) |
@@ -1510,16 +1510,16 @@ afterwards are specified in [08-zellij-host.md](08-zellij-host.md).
 
 #### ZK-035 `Tab`, `Shift Tab` and `S`: the section that has the keys
 - **Behavior:** One section has the keys: Agents when the panel loads.
-  `Tab` MUST give them to the other list: to Sessions from Agents or from
-  the agents' details, to Agents from Sessions or from a session's details.
-  When Sessions cannot take them the notice is
-  `sessions are closed; S opens them`, or `no session is listed yet`.
+  `Tab` MUST give them to the other list: to Teams from Agents or from
+  the agents' details, to Agents from Teams or from a session's details.
+  When Teams cannot take them the notice is
+  `teams are closed; S opens them`, or `no team is listed yet`.
   `Shift Tab` MUST give them to the Details section, which stays about the
   list they were in (ZR-022), and from Details back to that list; with
   Details closed the notice is `details are closed; D opens them`. So the
   details are never reached through the other list, which would change
   what they are about. Giving the keys to a section closes help. `S` MUST
-  close the Sessions section to its title row, or open it again. A section
+  close the Teams section to its title row, or open it again. A section
   that closes or has nothing left to list while it has the keys gives them
   to the list the details were about, and the details go back to the
   agents when that list was the one that closed. `Tab`, `Shift Tab` and
@@ -1530,7 +1530,7 @@ afterwards are specified in [08-zellij-host.md](08-zellij-host.md).
 - **Decision:** D-082
 - **Verified by:** `zellij/src/panel.rs` tab_moves_between_the_lists_and_shift_tab_into_the_details; `zellij/src/view.rs` the_section_with_the_keys_shows_its_selection_and_its_details
 
-#### ZK-036 Keys while the Sessions section has them
+#### ZK-036 Keys while the Teams section has them
 - **Behavior:**
 
   | Key | Action |
@@ -1636,11 +1636,12 @@ afterwards are specified in [08-zellij-host.md](08-zellij-host.md).
   `respawning {title}…` and run `[noc_bin, "respawn", agent_id]` with context
   `zellij-noc=respawn-agent`, `zellij-noc-agent=<id>`,
   `zellij-noc-title=<title>`; anything else → `respawn cancelled`. On exit 0
-  the panel MUST notice `respawned {title}` and refresh at once (ZK-014
-  rules); the agent stays in the list. Otherwise it MUST notice the compacted
+  the panel MUST notice `respawned {title}`, open the agent again with the
+  keyboard ([08-zellij-host.md](08-zellij-host.md) ZT-017), and refresh at
+  once (ZK-014 rules); the agent stays in the list. Otherwise it MUST notice the compacted
   stderr (ZG-015) or, if empty, `could not respawn {title}`.
 - **Source:** `zellij/src/panel.rs` (request_lifecycle, process_key, run_intent, on_respawn_result), `zellij/src/main.rs` (on_command_result), `zellij/src/view.rs` (the prompt)
-- **Decision:** D-086
+- **Decision:** D-086, D-089
 - **Verified by:** `zellij/src/panel.rs` respawn_policy_and_confirmation; `zellij/src/view.rs` details_window_shows_full_identifiers_and_a_confirmation_prompt_shows_in_the_panel (the prompt); the command and its result handling `UNTESTED`
 
 ### 4.6 Rename (`n`)
@@ -1978,7 +1979,7 @@ they were before the section scrolled:
 │ ⠹ Auth worker                      1m│
 │ ⠹ Billing fix                      2m│
 │  … (blank to the next section) …     │
-│▾ Sessions ───────────────────────── 2│  muted
+│▾ Teams ──────────────────────────── 2│  muted
 │ → auth     2 working                 │  → the session on show
 │   no-team  1 working                 │
 │                                      │
@@ -1995,7 +1996,7 @@ they were before the section scrolled:
 With both closed (`S`, `D`) the list has every row but two:
 
 ```text
-│▸ Sessions ───────────────────────── 2│
+│▸ Teams ──────────────────────────── 2│
 │▸ Details ────────────────────────────│
 │[?] keys  [D]etails  [d] window       │
 ```

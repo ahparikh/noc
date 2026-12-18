@@ -1,16 +1,26 @@
-//! The `bar` role: the tab bar of a session. It is Zellij's tab bar with one
-//! difference: where that one says "Zellij", this one says which team the
-//! session belongs to.
+//! The `bar` role: the tab bar of a session. It looks like Zellij's tab bar,
+//! with two differences: where that one says "Zellij", this one says which
+//! team the session belongs to, and at its right end an `+ agent` button
+//! opens a pane running an agent where a new terminal pane would open.
 
 use crate::guest::team_label;
 use crate::view::{styled_span, truncate, Style};
 use crate::State;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 use unicode_width::UnicodeWidthStr;
 use zellij_tile::prelude::{
-    set_selectable, switch_tab_to, Event, InputMode, ModeInfo, Mouse, PaletteColor, TabInfo,
+    get_focused_pane_info, get_pane_cwd, open_command_pane, set_selectable, switch_tab_to,
+    CommandToRun, Event, InputMode, ModeInfo, Mouse, PaletteColor, PaneId, TabInfo,
 };
 
 const ARROW: &str = "\u{e0b0}";
+
+/// What the button at the right end of the bar says.
+pub const AGENT_BUTTON: &str = "+ agent";
+
+/// The command the button runs when `agent_command` is not set.
+pub const DEFAULT_AGENT_COMMAND: &str = "claude";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BarColors {
@@ -48,6 +58,10 @@ pub struct BarState {
     /// Where each tab was last drawn: first column, the column after its
     /// last, and the tab's position.
     pub regions: Vec<(usize, usize, usize)>,
+    /// Where the agent button was last drawn, if it was.
+    pub button: Option<(usize, usize)>,
+    /// The program and arguments the agent button runs (`agent_command`).
+    pub agent_command: Vec<String>,
 }
 
 impl Default for BarState {
@@ -59,7 +73,24 @@ impl Default for BarState {
             colors: BarColors::from_mode_info(&ModeInfo::default()),
             arrows: true,
             regions: Vec::new(),
+            button: None,
+            agent_command: agent_command(None),
         }
+    }
+}
+
+/// The agent button's command from the `agent_command` setting: its words,
+/// or `claude` when the setting is absent or blank.
+pub fn agent_command(setting: Option<&str>) -> Vec<String> {
+    let words: Vec<String> = setting
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    if words.is_empty() {
+        vec![DEFAULT_AGENT_COMMAND.to_string()]
+    } else {
+        words
     }
 }
 
@@ -68,6 +99,7 @@ pub enum Kind {
     Label,
     Tab,
     Active,
+    Button,
 }
 
 /// One run of the bar: the label, a tab, or a "more tabs" marker (which is
@@ -105,17 +137,25 @@ fn piece_width(text: &str, kind: Kind, arrows: bool) -> usize {
     text.width() + 2 + separators
 }
 
+/// The columns the agent button takes, drawn as a tab is.
+pub fn button_width(arrows: bool) -> usize {
+    piece_width(AGENT_BUTTON, Kind::Button, arrows)
+}
+
 /// The bar's pieces for `cols` columns: the label, then every tab, or, when
 /// they do not all fit, the active tab with as many neighbours as fit and a
-/// marker counting the tabs left out on each side. `tabs` are `(text,
-/// active)` in tab order.
+/// marker counting the tabs left out on each side. The columns of the agent
+/// button at the right end are kept free. `tabs` are `(text, active)` in tab
+/// order.
 pub fn bar_pieces(label: &str, tabs: &[(String, bool)], cols: usize, arrows: bool) -> Vec<Piece> {
     let mut pieces = vec![Piece {
         text: label.to_string(),
         kind: Kind::Label,
         tab: None,
     }];
-    let space = cols.saturating_sub(piece_width(label, Kind::Label, arrows));
+    let space = cols
+        .saturating_sub(piece_width(label, Kind::Label, arrows))
+        .saturating_sub(button_width(arrows));
     let width = |text: &str| piece_width(text, Kind::Tab, arrows);
     let before = |lo: usize| format!("\u{2190} +{lo}");
     let after = |hi: usize| format!("+{} \u{2192}", tabs.len() - 1 - hi);
@@ -176,13 +216,18 @@ pub fn bar_pieces(label: &str, tabs: &[(String, bool)], cols: usize, arrows: boo
     pieces
 }
 
-/// The bar as one styled line of `cols` columns, and where its tabs are.
+/// Where the bar's pieces were drawn: each tab's columns and position, and
+/// the agent button's columns.
+pub type Regions = (Vec<(usize, usize, usize)>, Option<(usize, usize)>);
+
+/// The bar as one styled line of `cols` columns, with the agent button at
+/// its right end, and where its tabs and the button are.
 pub fn bar_line(
     pieces: &[Piece],
     colors: &BarColors,
     cols: usize,
     arrows: bool,
-) -> (String, Vec<(usize, usize, usize)>) {
+) -> (String, Regions) {
     // No background where there is no tab: the bar shows the terminal's own.
     let span = |text: &str, fg: PaletteColor, bg: Option<PaletteColor>, bold: bool| {
         styled_span(
@@ -195,6 +240,19 @@ pub fn bar_line(
             },
         )
     };
+    // A tab, or the button: with arrow glyphs a gap, the text, its arrow;
+    // without, the text and a gap.
+    let tab = |line: &mut String, text: &str, fg: PaletteColor, bg: PaletteColor| {
+        if arrows {
+            line.push(' ');
+            line.push_str(&span(text, fg, Some(bg), true));
+            line.push_str(&span(ARROW, bg, None, false));
+        } else {
+            line.push_str(&span(text, fg, Some(bg), true));
+            line.push(' ');
+        }
+    };
+    let button = button_width(arrows);
     let mut line = String::new();
     let mut regions = Vec::new();
     let mut at = 0;
@@ -206,33 +264,24 @@ pub fn bar_line(
         let text = format!(" {} ", piece.text);
         match piece.kind {
             Kind::Label => line.push_str(&span(&text, colors.label, None, true)),
-            Kind::Tab | Kind::Active => {
-                let (fg, bg) = if piece.kind == Kind::Active {
-                    (colors.active_text, colors.active)
-                } else {
-                    (colors.tab_text, colors.tab)
-                };
-                // With arrow glyphs: a gap, the tab, its arrow. Without:
-                // the tab, a gap.
-                if arrows {
-                    line.push(' ');
-                    line.push_str(&span(&text, fg, Some(bg), true));
-                    line.push_str(&span(ARROW, bg, None, false));
-                } else {
-                    line.push_str(&span(&text, fg, Some(bg), true));
-                    line.push(' ');
-                }
-            }
+            Kind::Active => tab(&mut line, &text, colors.active_text, colors.active),
+            Kind::Tab | Kind::Button => tab(&mut line, &text, colors.tab_text, colors.tab),
         }
         if let Some(tab) = piece.tab {
             regions.push((at, at + width, tab));
         }
         at += width;
     }
-    if at < cols {
+    let mut button_at = None;
+    if at + button <= cols {
+        line.push_str(&" ".repeat(cols - button - at));
+        let text = format!(" {AGENT_BUTTON} ");
+        tab(&mut line, &text, colors.tab_text, colors.tab);
+        button_at = Some((cols - button, cols));
+    } else if at < cols {
         line.push_str(&" ".repeat(cols - at));
     }
-    (line, regions)
+    (line, (regions, button_at))
 }
 
 impl State {
@@ -256,7 +305,9 @@ impl State {
                 true
             }
             Event::Mouse(Mouse::LeftClick(_, col)) => {
-                if let Some((_, _, tab)) = self
+                if matches!(self.bar.button, Some((from, to)) if (from..to).contains(&col)) {
+                    self.open_bar_agent();
+                } else if let Some((_, _, tab)) = self
                     .bar
                     .regions
                     .iter()
@@ -276,6 +327,29 @@ impl State {
             }
             _ => false,
         }
+    }
+
+    /// The agent button: a pane running `agent_command`, opened where a new
+    /// pane would open, in the directory of the focused terminal pane (the
+    /// directory Zellij gives a new terminal pane). When the focused pane is
+    /// not a terminal, Zellij picks the directory.
+    fn open_bar_agent(&self) {
+        let Some((program, args)) = self.bar.agent_command.split_first() else {
+            return;
+        };
+        let cwd: Option<PathBuf> = match get_focused_pane_info() {
+            Ok((_, pane @ PaneId::Terminal(_))) => get_pane_cwd(pane).ok(),
+            _ => None,
+        };
+        open_command_pane(
+            CommandToRun {
+                path: PathBuf::from(program),
+                args: args.to_vec(),
+                cwd,
+                border_style: None,
+            },
+            BTreeMap::new(),
+        );
     }
 
     /// The tab after (`1`) or before (`-1`) the active one, if there is one.
@@ -302,8 +376,9 @@ impl State {
         for piece in &mut pieces {
             piece.tab = piece.tab.and_then(|i| tabs.get(i)).map(|t| t.position);
         }
-        let (line, regions) = bar_line(&pieces, &self.bar.colors, cols, self.bar.arrows);
+        let (line, (regions, button)) = bar_line(&pieces, &self.bar.colors, cols, self.bar.arrows);
         self.bar.regions = regions;
+        self.bar.button = button;
         vec![line]
     }
 }
@@ -338,26 +413,30 @@ mod tests {
         // Too many: the active tab, the neighbours that fit, and how many
         // are left out on each side. A marker leads to the nearest of them.
         let names = ["first-one", "two", "three", "four", "five", "six"];
-        let some = bar_pieces("auth", &tabs(&names, 2), 48, true);
+        // The agent button keeps its 11 columns at the right end.
+        let some = bar_pieces("auth", &tabs(&names, 2), 48 + 11, true);
         assert_eq!(
             shown(&some),
             ["auth", "\u{2190} +1", "two", "three", "four", "+2 \u{2192}"]
         );
         assert_eq!(some[1].tab, Some(0));
         assert_eq!(some[5].tab, Some(4));
-        let first = bar_pieces("auth", &tabs(&names, 0), 30, true);
+        let first = bar_pieces("auth", &tabs(&names, 0), 30 + 11, true);
         assert_eq!(shown(&first), ["auth", "first-one", "+5 \u{2192}"]);
         // Space for the active tab only, and not all of its name.
-        let cut = bar_pieces("auth", &tabs(&["a-very-long-tab-name", "b"], 0), 24, true);
+        let cut = bar_pieces(
+            "auth",
+            &tabs(&["a-very-long-tab-name", "b"], 0),
+            24 + 11,
+            true,
+        );
         assert_eq!(shown(&cut), ["auth", "a-ver\u{2026}", "+1 \u{2192}"]);
     }
 
     #[test]
-    fn the_bar_fills_its_row_and_knows_where_its_tabs_are() {
+    fn the_bar_fills_its_row_and_knows_where_its_tabs_and_button_are() {
         let colors = BarColors::from_mode_info(&ModeInfo::default());
-        let pieces = bar_pieces("auth", &tabs(&["lead", "w1"], 0), 30, true);
-        let (line, regions) = bar_line(&pieces, &colors, 30, true);
-        let plain: String = {
+        let plain = |line: &str| {
             // Drop the escape sequences.
             let mut out = String::new();
             let mut chars = line.chars();
@@ -374,17 +453,41 @@ mod tests {
             }
             out
         };
+        let pieces = bar_pieces("auth", &tabs(&["lead", "w1"], 0), 40, true);
+        let (line, (regions, button)) = bar_line(&pieces, &colors, 40, true);
         assert_eq!(
-            plain,
-            format!(" auth   lead {ARROW}  w1 {ARROW}{}", " ".repeat(10))
+            plain(&line),
+            format!(
+                " auth   lead {ARROW}  w1 {ARROW}{}  + agent {ARROW}",
+                " ".repeat(9)
+            )
         );
-        assert_eq!(plain.width(), 30);
+        assert_eq!(plain(&line).width(), 40);
         // " auth " is 6 columns; "lead" takes 8 with its arrows, "w1" 6.
         assert_eq!(regions, [(6, 14, 0), (14, 20, 1)]);
-        // Without arrow glyphs a tab is followed by a gap.
-        let (line, regions) = bar_line(&pieces, &colors, 30, false);
+        // The button takes the last 11 columns.
+        assert_eq!(button, Some((29, 40)));
+        // Without arrow glyphs a tab, and the button, is followed by a gap.
+        let (line, (regions, button)) = bar_line(&pieces, &colors, 40, false);
         assert!(!line.contains(ARROW));
         assert_eq!(regions, [(6, 13, 0), (13, 18, 1)]);
+        assert_eq!(button, Some((30, 40)));
+        assert!(plain(&line).ends_with(" + agent  "));
+        // Too narrow for the button: the label alone, and no button.
+        let narrow = bar_pieces("auth", &[], 10, true);
+        let (line, (_, button)) = bar_line(&narrow, &colors, 10, true);
+        assert_eq!(plain(&line), format!(" auth {}", " ".repeat(4)));
+        assert_eq!(button, None);
+    }
+
+    #[test]
+    fn the_agent_button_runs_claude_unless_told_otherwise() {
+        assert_eq!(agent_command(None), ["claude"]);
+        assert_eq!(agent_command(Some("  ")), ["claude"]);
+        assert_eq!(
+            agent_command(Some(" claude  --model opus ")),
+            ["claude", "--model", "opus"]
+        );
     }
 
     #[test]

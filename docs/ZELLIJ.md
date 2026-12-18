@@ -112,7 +112,7 @@ In the host session, anywhere:
 |---|---|
 | `Alt m` | Move the keyboard to the sidebar, or back to the inner session |
 | `Alt o` | Hide the sidebar (the inner session fills the window), or show it |
-| `Alt [` / `Alt ]` | Show the previous / next running session of the pair (the teams' sessions and the inner session, in the Sessions section's order) and give it the keyboard |
+| `Alt [` / `Alt ]` | Show the previous / next running session of the pair (the teams' sessions and the inner session, in the Teams section's order) and give it the keyboard |
 | `Alt d` | Detach. Both sessions keep running; the start line attaches again |
 
 These are bound in `layouts/noc-host.kdl`; change them there. The
@@ -139,9 +139,9 @@ In the sidebar (after `Alt m`):
 | `j` / `k`, `gg` / `G`, `Ctrl d` / `Ctrl u` | Move |
 | `Enter` / `l` | Open the agent in its team's session (focus it if it is already open), or open a Quiet section; on a team heading, fold or open the team |
 | `o` | Show the session of the selected team, or of the selected agent's team, without opening anything |
-| `Tab` | Give the keys to the other list: Agents or Sessions |
+| `Tab` | Give the keys to the other list: Agents or Teams |
 | `Shift Tab` | Give the keys to the Details section, to scroll it, and back to the list |
-| `S` | Close the Sessions section to its title, or open it again |
+| `S` | Close the Teams section to its title, or open it again |
 | `h` | Close a Quiet section; when grouped by team, fold the team |
 | `v` | Group the list by team, or by status again |
 | `p` / `s` | Open the agent as a pane / a stacked pane in the current inner tab |
@@ -151,7 +151,7 @@ In the sidebar (after `Alt m`):
 | `t` | Put the agent in a team: type a name (`Tab` completes to an existing team), `Enter` joins it, making the team if it is new |
 | `T` | Take the agent out of its team |
 | `x` | Stop the agent (asks `y`/`n`) |
-| `r` | Respawn the agent (asks `y`/`n`): restart a Claude background session so it runs the Claude version installed now, with its conversation kept |
+| `r` | Respawn the agent (asks `y`/`n`): restart a Claude background session so it runs the Claude version installed now, with its conversation kept. Its pane in the session on show is replaced by a new one attached to it, which gets the keyboard; when it has none there, it is opened as `Enter` would |
 | `R` | Refresh |
 | `/` | Search (below) |
 | `u` | Check now for a newer plugin release |
@@ -183,8 +183,7 @@ Each team has an inner session of its own, named `noc--<team>`; the
 agents in no team share the inner session `noc`. The guest pane shows one
 session at a time. `Enter` on an agent shows its team's session and opens the
 agent there as a tab (or focuses it where it is already open), and the tab
-bar says which session you are looking at: `Zellij (noc--<team>)`, or
-`Zellij (noc)`. A session is created the first time it is needed, from
+bar starts with the team whose session you are looking at, or `no-team`. A session is created the first time it is needed, from
 `layouts/noc-inner.kdl`, and keeps running, with all of its tabs, while
 another session is on show. Moving between sessions does not detach anything.
 `p`, `s` and `w` act in the session on show. When a team's session ends (you
@@ -193,19 +192,19 @@ pane shows `noc` again; ending `noc` ends the host session, and any team
 sessions still running are found again at the next start.
 
 The sidebar has three sections, each under its title: **Agents**, the
-list, with each agent's age at the right edge of its row; **Sessions**,
+list, with each agent's age at the right edge of its row; **Teams**,
 every inner session that is running; and **Details**, about the row
-selected in whichever list you were last in. In Sessions `→` marks the
+selected in whichever list you were last in. In Teams `→` marks the
 session you are looking at, and each row says what its team's agents need
 (`auth  1 blocked · 2 working`, or `quiet`).
 
-`S` and `D` close Sessions and Details to their title row and open them
+`S` and `D` close Teams and Details to their title row and open them
 again; with both closed the list has the whole sidebar but two rows. `Tab`
-moves the keys between Agents and Sessions, and `Shift Tab` into the
+moves the keys between Agents and Teams, and `Shift Tab` into the
 details of the list you are in and back out; the section that has them has
 its title in the accent colour.
 
-- In **Sessions**, `j`/`k` move, `Enter` shows the session and returns the
+- In **Teams**, `j`/`k` move, `Enter` shows the session and returns the
   keyboard to it, and `x` ends a team's session after asking (`noc` itself
   is not ended from here). `Esc` or `h` goes back to the agents.
 - In **Details**, `j`/`k` (and `Ctrl d`/`Ctrl u`, `gg`/`G`) scroll when
@@ -344,33 +343,42 @@ option in `layouts/noc-inner.kdl`, outside its `layout` block. Any option
 `config.kdl` accepts works there, and it overrides `config.kdl` for the
 inner session alone. Sessions started any other way never read the file.
 
-As shipped it sets three:
+As shipped it sets one:
 
 ```kdl
-session_indicator false            // no "[ N running ]" box in the tab bar
-
 attention {
     enabled false                  // no pane status markers, inbox or notifications
 }
-
-ui {
-    pane_frames {
-        hide_session_name false    // the tab bar names the session, whatever config.kdl says
-    }
-}
-
 ```
 
-Delete a line to get Zellij's normal behaviour back. Do not add
+Delete it to get Zellij's normal behaviour back. Do not add
 `default_mode "locked"` to start locked: with it Zellij types nothing into
 a pane while the session is unlocked. `inner_mode` in `noc-host.kdl` starts
 the sessions locked without that. The options are read
 when the inner session is created, so after a change end the pair
 (`zellij kill-session noc`) and start it again. The file's `layout` block is the inner session's first tab; it
 replaces `default_layout` for that session. Each team's session is created
-from this same file, so everything in it applies to them too. The session's
-name is left on show, because it is what tells the sessions apart: the tab
-bar starts `Zellij (noc)` or `Zellij (noc--<team>)`.
+from this same file, so everything in it applies to them too.
+
+### The tab bar
+
+The first tab of `layouts/noc-inner.kdl` has noc's tab bar in place of
+Zellij's: the plugin again, with `role "bar"`. It starts with the team whose
+session is on show (`no-team` in `noc`), then shows the tabs as Zellij's bar
+does, and ends with an `+ agent` button. A click on a tab goes to it; a
+click on `+ agent` opens a pane running `claude` in the directory of the
+focused pane, which is where a new terminal pane would start. To run
+something else, set `agent_command` in the bar's block (`agent_command
+"claude --model opus"`). For Zellij's own bar, put back
+`plugin location="tab-bar"`.
+
+An agent started in a team's session joins that team: the sidebar sees a
+new agent in no team whose terminal is in `noc--<team>` and runs
+`noc team set <team> <id>` for it. That covers the `+ agent` button and
+`claude` (or `codex`) typed in any pane of the session. It happens once,
+within half a minute of the agent's first appearance, so taking an agent
+out of the team afterwards sticks. Agents started with `noc spawn` have no
+terminal and take their team from `--team`.
 
 The host session's own options are at the bottom of `layouts/noc-host.kdl`.
 
@@ -423,8 +431,9 @@ bind "Alt t" { FocusPreviousPane; Write 27 116; }   // ESC t
 
 ## How it works
 
-- **One plugin, three roles in use.** The same file runs as the sidebar, as the
-  floating details window, and as a hidden relay in each inner session.
+- **One plugin, four roles in use.** The same file runs as the sidebar, as the
+  floating details window, as a hidden relay in each inner session, and as
+  each inner session's tab bar.
 - **The relay tells the sidebar what the inner session is doing.** A plugin
   can only see and act on its own session. The relay sees every change of
   pane, tab and focus in its session as it happens and sends it to the

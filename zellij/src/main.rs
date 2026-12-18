@@ -205,6 +205,8 @@ impl ZellijPlugin for State {
             return;
         }
         if self.role == Role::Bar {
+            self.bar.agent_command =
+                bar::agent_command(configuration.get("agent_command").map(String::as_str));
             set_selectable(false);
             subscribe(&[
                 EventType::ModeUpdate,
@@ -466,7 +468,10 @@ impl State {
         let mut changed = false;
         for frame in frames {
             match frame {
-                Ok(snapshot) => self.app.apply_snapshot(snapshot, Transport::Pipe),
+                Ok(snapshot) => {
+                    self.app.apply_snapshot(snapshot, Transport::Pipe);
+                    self.join_session_teams();
+                }
                 Err(e) => self
                     .app
                     .set_error(format!("invalid registry snapshot: {e}")),

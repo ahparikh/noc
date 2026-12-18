@@ -1128,10 +1128,10 @@ impl ZellijNoc {
         } else if self.sessions_shown() {
             Focus::Sessions
         } else if self.show_sessions {
-            self.set_notice("no session is listed yet");
+            self.set_notice("no team is listed yet");
             return;
         } else {
-            self.set_notice("sessions are closed; S opens them");
+            self.set_notice("teams are closed; S opens them");
             return;
         };
         if target != Focus::Details {

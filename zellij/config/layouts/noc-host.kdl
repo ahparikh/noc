@@ -129,7 +129,7 @@ keybinds clear-defaults=true {
         bind "Alt o" { FocusPreviousPane; ToggleFocusFullscreen; }
 
         // Alt ] / Alt [: show the next / previous team's session in the
-        // guest pane, in the order of the sidebar's Sessions section (the
+        // guest pane, in the order of the sidebar's Teams section (the
         // teams, then the agents in no team), and give it the keyboard.
         // Only running sessions are visited; `o` or Enter in the sidebar
         // starts a team's session.

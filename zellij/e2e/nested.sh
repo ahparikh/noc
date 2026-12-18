@@ -67,14 +67,28 @@ host_focus_kind() { case "$(host_focus)" in "$1"*) return 0 ;; *) return 1 ;; es
 inner_tab_count() { z --session "$INNER" action list-tabs 2>/dev/null | tail -n +2 | grep -c . || true; }
 inner_has_tab() { z --session "$INNER" action list-tabs 2>/dev/null | grep -q "$1"; }
 
-# The most common background colour of the inner session's tab bar (row 1).
+# The colour of the inner session's frame at its top edge: the character of
+# screen row 2 just right of the sidebar's 38 columns and the frame's corner.
+# That is the focused pane's frame, the colour the away theme changes; the
+# tab bar on row 1 is drawn in ribbon colours, which both themes share.
 bar_colour() {
-	tmux capture-pane -p -e -t "$TMUX_SESSION" | sed -n 1p |
-		LC_ALL=C grep -o -E '48;2;[0-9]+;[0-9]+;[0-9]+' | sort | uniq -c | sort -rn | awk 'NR == 1 { print $2 }'
+	tmux capture-pane -p -e -t "$TMUX_SESSION" | sed -n 2p | perl -CS -ne '
+		my ($col, $fg) = (0, "");
+		while (/\G(?:\e\[([0-9;:]*)m|(.))/gs) {
+			if (defined $1) {
+				my $p = $1;
+				$fg = "" if $p eq "" || $p =~ /(^|;)(0|39)(;|$)/;
+				$fg = $1 if $p =~ /(38;2;\d+;\d+;\d+)/;
+			} else {
+				if ($col == 39) { print "$fg\n"; exit }
+				$col++;
+			}
+		}'
 }
 
-# The tab bar of the session on show names this session.
-bar_says() { tmux capture-pane -p -t "$TMUX_SESSION" | sed -n 1p | grep -q -F -- "Zellij ($1)"; }
+# The tab bar of the session on show starts with this team ("no-team" for the
+# inner session).
+bar_says() { tmux capture-pane -p -t "$TMUX_SESSION" | sed -n 1p | grep -q -E -- "^ $1 "; }
 session_has_client() { [ "$(clients "$1")" = 1 ]; }
 session_tab_count() { z --session "$1" action list-tabs 2>/dev/null | tail -n +2 | grep -c . || true; }
 # open_match TEXT: search the sidebar for TEXT and open the first match.
@@ -202,10 +216,10 @@ check "the sidebar runs a registry watcher" \
 check "guest pane keeps exactly one client on the inner session" \
 	[ "$(clients "$INNER")" = 1 ]
 check "the keyboard starts in the inner session" wait_for 5 host_focus_is "$GUEST"
-# noc-inner.kdl turns the sessions box off; config.kdl leaves it on.
-check "inner session takes its options from noc-inner.kdl" \
-	sh -c "tmux capture-pane -p -t '$TMUX_SESSION' | sed -n 1p | grep 'Zellij ' | grep -v 'running' >/dev/null"
-check "the inner session's tab bar names the session" bar_says "$INNER"
+# noc-inner.kdl puts noc's bar in place of Zellij's.
+check "inner session's tab bar is noc's, with the agent button" \
+	wait_for 10 sh -c "tmux capture-pane -p -t '$TMUX_SESSION' | sed -n 1p | grep -q -F '+ agent'"
+check "the inner session's tab bar names no team" bar_says no-team
 
 # The inner session starts locked (inner_mode in the host layout): Zellij's
 # own Ctrl-t n opens no tab. Unlocked with Ctrl-g, it still types what
@@ -328,7 +342,7 @@ sleep 1.5 # let the sidebar read the team
 open_match second
 check "Enter on a team's agent creates the team's session" wait_for 10 alive "$TEAM_SESSION"
 check "the guest pane's client moves to that session" wait_for 10 session_has_client "$TEAM_SESSION"
-check "the tab bar names the team's session" wait_for 5 bar_says "$TEAM_SESSION"
+check "the tab bar names the team" wait_for 5 bar_says auth
 check "the agent has a tab in its team's session" \
 	wait_for 10 sh -c "env -u ZELLIJ -u ZELLIJ_SESSION_NAME zellij --session '$TEAM_SESSION' action list-tabs | grep -q 'Second agent'"
 session_is_all_agents() { [ "$(session_tab_count "$TEAM_SESSION")" = 1 ]; }
@@ -344,7 +358,7 @@ check "the keyboard is in the session" host_focus_is "$GUEST"
 
 open_match e2e
 check "an agent in no team opens in the inner session" wait_for 10 session_has_client "$INNER"
-check "whose tab bar names it" wait_for 5 bar_says "$INNER"
+check "whose tab bar names no team" wait_for 5 bar_says no-team
 check "the team's session keeps its tab" [ "$(session_tab_count "$TEAM_SESSION")" = 1 ]
 check "the agent that was already open there got no second tab" [ "$(inner_tab_count)" = "$TABS_OPEN" ]
 
@@ -381,10 +395,10 @@ sleep 1
 open_match second
 check "and the team's session is made again when its agent is opened" wait_for 10 session_has_client "$TEAM_SESSION"
 
-# The Sessions section lists what is running, moves between them and ends
+# The Teams section lists what is running, moves between them and ends
 # a team's.
 check "the sidebar lists the running sessions, the one on show marked" \
-	wait_for 5 sh -c "tmux capture-pane -p -t '$TMUX_SESSION' | grep -A 2 -E '▾ Sessions ─+ 2│' | grep -q '→ auth'"
+	wait_for 5 sh -c "tmux capture-pane -p -t '$TMUX_SESSION' | grep -A 2 -E '▾ Teams ─+ 2│' | grep -q '→ auth'"
 keys M-m
 wait_for 5 host_focus_is "$SIDEBAR"
 keys Tab
@@ -394,7 +408,7 @@ sleep 0.3
 keys Enter
 check "Enter on a session's row shows that session" wait_for 10 session_has_client "$INNER"
 check "and hands it the keyboard" wait_for 5 host_focus_is "$GUEST"
-sessions_mark() { tmux capture-pane -p -t "$TMUX_SESSION" | grep -A 2 -E '▾ Sessions ─+ 2│' | grep -q -- "→ $1"; }
+sessions_mark() { tmux capture-pane -p -t "$TMUX_SESSION" | grep -A 2 -E '▾ Teams ─+ 2│' | grep -q -- "→ $1"; }
 check "the section marks the inner session" wait_for 5 sessions_mark no-team
 keys 'M-]'
 check "Alt-] shows the next running session" wait_for 10 session_has_client "$TEAM_SESSION"
@@ -415,7 +429,7 @@ keys y
 session_gone() { ! alive "$TEAM_SESSION"; }
 check "x on a team session's row ends it, once confirmed" wait_for 10 session_gone
 check "and the section lists the inner session alone" \
-	wait_for 5 sh -c "tmux capture-pane -p -t '$TMUX_SESSION' | grep -q -E '▾ Sessions ─+ 1│'"
+	wait_for 5 sh -c "tmux capture-pane -p -t '$TMUX_SESSION' | grep -q -E '▾ Teams ─+ 1│'"
 keys M-m
 wait_for 5 host_focus_is "$GUEST"
 

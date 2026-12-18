@@ -731,9 +731,9 @@ fn help_lines(theme: &Theme) -> Vec<Line> {
         "p / s       pane / stacked pane here",
         "w           shell in its worktree",
         "o           show its team's session",
-        "Tab         agents / sessions",
+        "Tab         agents / teams",
         "Shift-Tab   into the details, and out",
-        "S           close / open sessions",
+        "S           close / open teams",
         "D           close / open details",
         "d           details window",
         "n           rename agent",
@@ -1145,7 +1145,7 @@ fn agent_detail_lines(
 /// The titles of the panel's three sections.
 pub const AGENTS_TITLE: &str = "Agents";
 pub const DETAILS_TITLE: &str = "Details";
-pub const SESSIONS_TITLE: &str = "Sessions";
+pub const SESSIONS_TITLE: &str = "Teams";
 
 /// The title of the Agents section: `Agents (status)` or `Agents (team)`,
 /// after how the list is grouped. Search results are in neither grouping,
@@ -1981,8 +1981,8 @@ mod tests {
             |text: &[String], title: &str| text.iter().position(|l| l.contains(title)).unwrap();
         assert_eq!(text[0], counted("Agents (status)", "6"));
         assert_eq!(text[1].trim_end(), "Blocked  1");
-        let (list, details) = (at(&text, "Sessions"), at(&text, "Details"));
-        assert_eq!(text[list], counted("\u{25be} Sessions", "3"));
+        let (list, details) = (at(&text, "Teams"), at(&text, "Details"));
+        assert_eq!(text[list], counted("\u{25be} Teams", "3"));
         // The teams' sessions by name, then the inner session; the one on
         // show is marked, and each says what its team's agents need.
         assert_eq!(text[list + 1].trim_end(), "   auth     no agents");
@@ -2001,13 +2001,13 @@ mod tests {
         // Closed, a section is its title row, and the list has its rows.
         app.toggle_sessions();
         let text = plain(&panel(&mut app, &Theme::default(), 40, 38));
-        let list = at(&text, "Sessions");
-        assert_eq!(text[list], counted("\u{25b8} Sessions", "3"));
+        let list = at(&text, "Teams");
+        assert_eq!(text[list], counted("\u{25b8} Teams", "3"));
         assert_eq!(text[list + 1], rule("\u{25be} Details"));
         app.toggle_details();
         let text = plain(&panel(&mut app, &Theme::default(), 40, 38));
         assert_eq!(text[0], counted("Agents (status)", "6"));
-        assert_eq!(text[37], counted("\u{25b8} Sessions", "3"));
+        assert_eq!(text[37], counted("\u{25b8} Teams", "3"));
         assert_eq!(text[38], rule("\u{25b8} Details"));
         assert_eq!(keys_of(&text[39]), FOOTER);
         app.toggle_sessions();
@@ -2015,23 +2015,23 @@ mod tests {
         // The inner session alone is a session too.
         sessions(&mut app, &["noc"], "noc");
         let text = plain(&panel(&mut app, &Theme::default(), 40, 38));
-        let list = at(&text, "Sessions");
-        assert_eq!(text[list], counted("\u{25be} Sessions", "1"));
+        let list = at(&text, "Teams");
+        assert_eq!(text[list], counted("\u{25be} Teams", "1"));
         assert_eq!(text[list + 1].trim_end(), " \u{2192} no-team  1 working");
         assert!(text[list + 3].contains("Details"));
         // A short pane has no room for the section.
         let text = plain(&panel(&mut app, &Theme::default(), 14, 38));
-        assert!(!text.iter().any(|l| l.contains("Sessions")));
+        assert!(!text.iter().any(|l| l.contains("Teams")));
         // More sessions than rows: the selected one stays in view.
         let many: Vec<String> = (0..9).map(|i| format!("noc--t{i}")).collect();
         let names: Vec<&str> = many.iter().map(String::as_str).collect();
         sessions(&mut app, &names, "noc--t7");
         let text = plain(&panel(&mut app, &Theme::default(), 40, 38));
-        let list = at(&text, "Sessions");
+        let list = at(&text, "Teams");
         let shown: Vec<&str> = text[list + 1..list + 6].iter().map(|l| l.trim()).collect();
         assert_eq!(shown[0], "t4  no agents");
         assert_eq!(shown[3], "\u{2192} t7  no agents");
-        assert_eq!(text[list], counted("\u{25be} Sessions", "9"));
+        assert_eq!(text[list], counted("\u{25be} Teams", "9"));
         assert!(text[list + 7].contains("Details"));
     }
 
@@ -2049,11 +2049,11 @@ mod tests {
         };
         let raw = panel(&mut app, &theme, 40, 38);
         let text = plain(&raw);
-        let list = text.iter().position(|l| l.contains("Sessions")).unwrap();
+        let list = text.iter().position(|l| l.contains("Teams")).unwrap();
         let details = text.iter().position(|l| l.contains("Details")).unwrap();
         // The agents have the keys: their selected row is highlighted, no
         // session row is, and the details are the agent's.
-        assert!(titled(&raw, "Agents") && !titled(&raw, "Sessions") && !titled(&raw, "Details"));
+        assert!(titled(&raw, "Agents") && !titled(&raw, "Teams") && !titled(&raw, "Details"));
         assert!(raw[2].contains(highlight));
         assert!(!raw[list + 1..].iter().any(|l| l.contains(highlight)));
         assert_eq!(text[details + 1].trim_end(), "Blocked one");
@@ -2062,7 +2062,7 @@ mod tests {
         assert_eq!(app.focus, Focus::Sessions);
         let raw = panel(&mut app, &theme, 40, 38);
         let text = plain(&raw);
-        assert!(!titled(&raw, "Agents") && titled(&raw, "Sessions"));
+        assert!(!titled(&raw, "Agents") && titled(&raw, "Teams"));
         assert!(!raw[2].contains(highlight));
         assert!(raw[list + 2].contains(highlight), "the session on show");
         let got: Vec<&str> = text[details + 1..details + 7]
@@ -2105,7 +2105,7 @@ mod tests {
             (Focus::Details, Focus::Sessions)
         );
         let raw = panel(&mut app, &theme, 40, 38);
-        assert!(titled(&raw, "Details") && !titled(&raw, "Sessions"));
+        assert!(titled(&raw, "Details") && !titled(&raw, "Teams"));
         assert!(raw[list + 1].contains(highlight));
         assert_eq!(
             plain(&raw)[details + 1].trim_end(),
@@ -2200,9 +2200,9 @@ mod tests {
         assert_eq!(text[6].trim_end(), "v           group by team / status");
         assert_eq!(text[7].trim_end(), "p / s       pane / stacked pane here");
         assert_eq!(text[9].trim_end(), "o           show its team's session");
-        assert_eq!(text[10].trim_end(), "Tab         agents / sessions");
+        assert_eq!(text[10].trim_end(), "Tab         agents / teams");
         assert_eq!(text[11].trim_end(), "Shift-Tab   into the details, and out");
-        assert_eq!(text[12].trim_end(), "S           close / open sessions");
+        assert_eq!(text[12].trim_end(), "S           close / open teams");
         assert_eq!(text[15].trim_end(), "n           rename agent");
         assert_eq!(text[16].trim_end(), "t / T       join / leave a team");
         assert_eq!(text[17].trim_end(), "x / r       stop / respawn (ask y/n)");

@@ -13,7 +13,7 @@ use crate::panes::{
 };
 use crate::{ctx, now_secs, State, KEY, PIPE_GUEST, PIPE_RELAY};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use zellij_tile::prelude::*;
 
 /// How often the panel asks the relay to watch. Each ask is answered with a
@@ -76,6 +76,11 @@ pub const FOCUS_FRAME: [u8; 14] = [27, 80, 50, 54, 54, 54, 49, 110, 83, 103, 65,
 
 const RUN_SCRIPT: &str = "guest=$1; host=$2; shift 2\nzellij --session \"$guest\" \"$@\"; status=$?\n[ -n \"$host\" ] && zellij --session \"$host\" action focus-previous-pane >/dev/null 2>&1\nexit $status";
 
+/// Run `action new-pane` in place of a pane of the inner session, focus the
+/// pane it opened, move the outer keyboard back to the guest pane, and print
+/// the new pane's id for `on_guest_open`.
+const REPLACE_SCRIPT: &str = "guest=$1; host=$2; shift 2\nnew=$(zellij --session \"$guest\" \"$@\") || exit $?\nzellij --session \"$guest\" action focus-pane-id \"$new\" >/dev/null 2>&1\n[ -n \"$host\" ] && zellij --session \"$host\" action focus-previous-pane >/dev/null 2>&1\necho \"$new\"";
+
 #[derive(Debug, Default)]
 pub struct GuestState {
     /// The session on show: the inner session the guest pane's client is in,
@@ -90,6 +95,8 @@ pub struct GuestState {
     pub sessions_read: Option<f64>,
     /// The agent to open once the session on show has been read.
     pub pending_open: Option<String>,
+    /// New agents, to be put in the team of the session they started in.
+    pub new_agents: NewAgents,
     /// Zellij has said that the client is in `session` since the move began.
     pub landed: bool,
     /// The move is to a session that was not running: it is being created,
@@ -289,6 +296,70 @@ pub fn cycled_session(sessions: &[String], on_show: &str, forward: bool) -> Opti
         None => len - 1,
     };
     Some(sessions[next].clone())
+}
+
+/// How long after an agent first appears the panel waits for it to name a
+/// team's session, before it leaves the agent's team alone for good.
+pub const JOIN_WINDOW_SECS: f64 = 30.0;
+
+/// The team a session belongs to: `Some(team)` for a team's session of the
+/// inner session `guest`, `None` for the inner session and any other.
+pub fn session_team<'a>(guest: &str, session: &'a str) -> Option<&'a str> {
+    let team = session.strip_prefix(guest)?.strip_prefix(TEAM_SEPARATOR)?;
+    (!team.is_empty() && team_session(guest, team) == session).then_some(team)
+}
+
+/// The agents that appeared after the panel's first snapshot, waiting to be
+/// put in the team of the session they were started in.
+#[derive(Debug, Default)]
+pub struct NewAgents {
+    /// The first snapshot has been seen: every agent in it is old.
+    pub started: bool,
+    /// Every agent seen so far.
+    pub known: BTreeSet<String>,
+    /// New agents in no team yet, and when each was first seen.
+    pub waiting: BTreeMap<String, f64>,
+}
+
+/// The `(agent, team)` pairs to put together: a new agent in no team whose
+/// newest Zellij binding is to a team's session of `guest` joins that team.
+/// An agent is considered from its first appearance for
+/// `JOIN_WINDOW_SECS`, and once: a team given or taken away later is left
+/// as it is.
+pub fn teams_to_join(
+    new: &mut NewAgents,
+    agents: &[Agent],
+    guest: &str,
+    now: f64,
+) -> Vec<(String, String)> {
+    for agent in agents {
+        if new.known.insert(agent.id.clone()) && new.started {
+            new.waiting.insert(agent.id.clone(), now);
+        }
+    }
+    new.started = true;
+    let mut join = Vec::new();
+    new.waiting.retain(|id, since| {
+        if now - *since >= JOIN_WINDOW_SECS {
+            return false;
+        }
+        let Some(agent) = agents.iter().find(|a| &a.id == id) else {
+            return true;
+        };
+        if !agent.team.trim().is_empty() {
+            return false;
+        }
+        let team = agent
+            .zellij_bindings()
+            .first()
+            .and_then(|b| session_team(guest, &b.session));
+        if let Some(team) = team {
+            join.push((id.clone(), team.to_string()));
+            return false;
+        }
+        true
+    });
+    join
 }
 
 /// Whether a session is one of the sessions of the inner session `guest`.
@@ -719,6 +790,51 @@ pub fn run_pane_args(
     }
     if stacked {
         args.push("--stacked".to_string());
+    }
+    args.extend(strings(&["--", noc_bin, "attach", agent_id]));
+    args
+}
+
+/// The pane of the inner session that holds `agent`, live or exited: the
+/// pane the panel opened for it, or one whose command attaches to it. Used
+/// after a respawn, when the old client may have exited.
+pub fn respawned_agent_pane(
+    agent: &Agent,
+    snapshot: &GuestSnapshot,
+    launched: &BTreeMap<String, LaunchedPane>,
+    noc_bin: &str,
+) -> Option<u32> {
+    if let Some(l) = launched.get(&agent.id) {
+        if snapshot.panes.iter().any(|p| p.id == l.id) {
+            return Some(l.id);
+        }
+    }
+    let one = std::slice::from_ref(agent);
+    snapshot
+        .panes
+        .iter()
+        .find(|p| agent_named_by_pane_command(one, p, noc_bin).is_some())
+        .map(|p| p.id)
+}
+
+/// `action new-pane` attaching to `agent_id` in place of pane `pane`, which
+/// is closed.
+pub fn replace_pane_args(
+    pane: u32,
+    cwd: Option<&str>,
+    noc_bin: &str,
+    agent_id: &str,
+) -> Vec<String> {
+    let mut args = strings(&[
+        "action",
+        "new-pane",
+        "--in-place",
+        "--close-replaced-pane",
+        "--pane-id",
+        &format!("terminal_{pane}"),
+    ]);
+    if let Some(cwd) = cwd {
+        args.extend(strings(&["--cwd", cwd]));
     }
     args.extend(strings(&["--", noc_bin, "attach", agent_id]));
     args
@@ -1457,6 +1573,32 @@ impl State {
         self.host_action(&args);
     }
 
+    /// Put each new agent started in a team's session in that team (ZT-016).
+    /// Search results are not the whole list, and are not read.
+    pub fn join_session_teams(&mut self) {
+        if self.app.flat {
+            return;
+        }
+        let joins = teams_to_join(
+            &mut self.guest.new_agents,
+            &self.app.agents,
+            &self.config.guest_session,
+            now_secs(),
+        );
+        if !self.permissions_granted {
+            return;
+        }
+        for (agent_id, team) in joins {
+            let mut context = ctx(crate::CTX_TEAM_JOIN);
+            context.insert(crate::KEY_AGENT.to_string(), agent_id.clone());
+            context.insert(crate::KEY_TITLE.to_string(), team.clone());
+            run_command(
+                &crate::panel::team_set_argv(&self.config.noc_bin, &team, &agent_id),
+                context,
+            );
+        }
+    }
+
     pub fn guest_open_agent(&mut self, agent: &Agent) {
         let target = agent_session(
             agent,
@@ -1501,6 +1643,40 @@ impl State {
             &agent.id,
         );
         self.guest_run(args, None);
+    }
+
+    /// After a respawn (ZT-017): the agent's old pane in the session on show
+    /// is replaced by a new client of the agent, which gets the keyboard.
+    /// When the session on show has no pane of the agent, `Enter` is done
+    /// for it.
+    pub fn guest_reopen_agent(&mut self, agent_id: &str) {
+        let Some(agent) = self.app.agents.iter().find(|a| a.id == agent_id).cloned() else {
+            return;
+        };
+        let pane = if self.guest.switching {
+            None
+        } else {
+            self.guest.snapshot.as_ref().and_then(|s| {
+                respawned_agent_pane(&agent, s, &self.guest.launched, &self.config.noc_bin)
+            })
+        };
+        let Some(pane) = pane else {
+            self.guest_open_agent(&agent);
+            return;
+        };
+        let args = replace_pane_args(
+            pane,
+            agent_cwd(&agent).as_deref(),
+            &self.config.noc_bin,
+            &agent.id,
+        );
+        let host = self.session_name.clone().unwrap_or_default();
+        let mut command = strings(&["/bin/sh", "-c", REPLACE_SCRIPT, "sh"]);
+        command.extend([self.guest.session.clone(), host]);
+        command.extend(args);
+        let mut context = ctx(CTX_OPEN);
+        context.insert(KEY_GUEST_AGENT.to_string(), agent.id.clone());
+        run(&command, context);
     }
 
     pub fn guest_open_agent_in_pane(&mut self, agent: &Agent, stacked: bool) {
@@ -2166,6 +2342,123 @@ mod tests {
             "noc--billing"
         );
         assert_eq!(session(&alone, "noc--auth", None, &elsewhere), "noc");
+    }
+
+    #[test]
+    fn a_new_agent_joins_the_team_of_the_session_it_started_in() {
+        let agent = |id: &str, team: &str, session: &str| {
+            let bindings = if session.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    r#","frontend_bindings":[{{"kind":"zellij","session":"{session}","pane_id":"terminal_3","state":"observed","observed_at":"t"}}]"#
+                )
+            };
+            parse_agent(&format!(
+                r#"{{"id":"{id}","live_state":"live","team":"{team}"{bindings}}}"#
+            ))
+            .unwrap()
+        };
+        assert_eq!(session_team("noc", "noc--auth"), Some("auth"));
+        assert_eq!(session_team("noc", "noc"), None);
+        assert_eq!(session_team("noc", "noc--"), None);
+        assert_eq!(session_team("noc", "noc-dev--auth"), None);
+        assert_eq!(session_team("noc-dev", "noc-dev--auth"), Some("auth"));
+
+        let mut new = NewAgents::default();
+        // The first snapshot: every agent in it is old, wherever it runs.
+        let old = agent("old", "", "noc--auth");
+        assert!(teams_to_join(&mut new, std::slice::from_ref(&old), "noc", 0.0).is_empty());
+        // New agents: one in a team's session, one in the inner session,
+        // one already in a team, one that names no session yet.
+        let agents = vec![
+            old.clone(),
+            agent("cli", "", "noc--auth"),
+            agent("inner", "", "noc"),
+            agent("teamed", "billing", "noc--auth"),
+            agent("later", "", ""),
+        ];
+        assert_eq!(
+            teams_to_join(&mut new, &agents, "noc", 1.0),
+            [("cli".to_string(), "auth".to_string())]
+        );
+        // Each agent once: "cli" is not asked again, and leaving the team
+        // later is left alone.
+        let mut agents = agents;
+        agents[3] = agent("teamed", "", "noc--auth");
+        assert!(teams_to_join(&mut new, &agents, "noc", 2.0).is_empty());
+        // "later" names its session within the window, and joins.
+        agents[4] = agent("later", "", "noc--web");
+        assert_eq!(
+            teams_to_join(&mut new, &agents, "noc", 10.0),
+            [("later".to_string(), "web".to_string())]
+        );
+        // After the window an agent is left in no team.
+        agents.push(agent("slow", "", ""));
+        assert!(teams_to_join(&mut new, &agents, "noc", 11.0).is_empty());
+        agents[5] = agent("slow", "", "noc--web");
+        assert!(teams_to_join(&mut new, &agents, "noc", 11.0 + JOIN_WINDOW_SECS).is_empty());
+        assert!(new.waiting.is_empty());
+    }
+
+    #[test]
+    fn a_respawned_agent_is_reopened_in_place_of_its_old_pane() {
+        let agent = parse_agent(r#"{"id":"a1"}"#).unwrap();
+        let pane = |id: u32, command: &str, exited: bool| ScanPane {
+            id,
+            terminal_command: Some(command.to_string()),
+            exited,
+            ..ScanPane::default()
+        };
+        let snapshot = |panes| GuestSnapshot {
+            session: "noc".to_string(),
+            clients: 1,
+            focused: None,
+            panes,
+        };
+        let none = BTreeMap::new();
+        // The old client exited with the session it was attached to: its
+        // pane is still the agent's.
+        let exited = snapshot(vec![pane(2, "zsh", false), pane(5, "noc attach a1", true)]);
+        assert_eq!(respawned_agent_pane(&agent, &exited, &none, "noc"), Some(5));
+        // A pane the panel opened for it, whatever it runs now.
+        let launched: BTreeMap<String, LaunchedPane> = [(
+            "a1".to_string(),
+            LaunchedPane {
+                id: 2,
+                observed: true,
+            },
+        )]
+        .into();
+        assert_eq!(
+            respawned_agent_pane(&agent, &exited, &launched, "noc"),
+            Some(2)
+        );
+        // Not open here.
+        let elsewhere = snapshot(vec![pane(2, "noc attach a2", false)]);
+        assert_eq!(respawned_agent_pane(&agent, &elsewhere, &none, "noc"), None);
+
+        assert_eq!(
+            replace_pane_args(5, Some("/w"), "/bin/noc", "a1"),
+            [
+                "action",
+                "new-pane",
+                "--in-place",
+                "--close-replaced-pane",
+                "--pane-id",
+                "terminal_5",
+                "--cwd",
+                "/w",
+                "--",
+                "/bin/noc",
+                "attach",
+                "a1"
+            ]
+        );
+        assert_eq!(
+            replace_pane_args(5, None, "noc", "a1")[6..],
+            ["--", "noc", "attach", "a1"]
+        );
     }
 
     fn config(pairs: &[(&str, &str)]) -> Config {

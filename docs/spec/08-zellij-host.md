@@ -162,6 +162,7 @@ pane, tab, focus and theme state stays in the plugin (D-036).
   | `group_by` | `status` | `team` groups the sidebar by team; any other value groups it by status ([07-zellij-panel.md](07-zellij-panel.md) ZG-017) |
   | `colors` | built-in | `zellij` makes the panel follow the Zellij theme; any other value keeps the built-in colours ([07-zellij-panel.md](07-zellij-panel.md) ZR-018) |
   | `agent_id` | empty | details role only |
+  | `agent_command` | `claude` | bar role only: the program and arguments, split on whitespace, that the `+ agent` button runs (ZT-012) |
 
 - **Source:** `zellij/src/app.rs` (`Config::from_map`, `Config::default`); `zellij/src/main.rs` (`load`)
 - **Verified by:** `zellij/src/app.rs` `parses_bounded_poll_configuration`
@@ -268,10 +269,10 @@ pane, tab, focus and theme state stays in the plugin (D-036).
 - **Verified by:** `zellij/src/guest.rs` `the_guest_loop_is_waiting_while_its_own_shell_is_what_runs`; `zellij/e2e/nested.sh` (every check needs the inner session the panel started; with the permission prompt unanswered the script finds none)
 
 ### ZX-035 The inner layout
-- **Behavior:** `layouts/noc-inner.kdl` MUST define the inner session's first tab, and with it the frame of every tab opened later, as Zellij's default layout (a one-row borderless `tab-bar` pane, a pane, a one-row borderless `status-bar` pane). Every session is created from this layout (ZT-001). Zellij's tab bar starts with the session's name, `Zellij (noc)` or `Zellij (noc--<team>)`, which is how the screen says whose session is on show, so the layout MUST set `ui { pane_frames { hide_session_name false } }`, which keeps the name on show whatever the user's `config.kdl` says. The layout MUST NOT load the plugin: a pane of the layout is loaded the moment the inner session starts, which is the moment the host session loads the panel, and two sessions that fetch a plugin from its URL at once spoil the copy Zellij keeps (behaviour 15). It MUST carry, outside the `layout` block, the options that apply to the inner session only; as shipped, `session_indicator false`, `attention { enabled false }` and that `hide_session_name false`; and the relay bindings (ZX-003). It MUST NOT set `default_mode "locked"`: Zellij then types nothing into a pane while the session is unlocked (behaviour 16), and the sessions start locked another way (ZX-040). Zellij applies a layout file's options and bindings to the session that layout creates, over `config.kdl`, so sessions started any other way are unaffected. The options are read only when the inner session is created.
+- **Behavior:** `layouts/noc-inner.kdl` MUST define the inner session's first tab, and with it the frame of every tab opened later, as Zellij's default layout with noc's bar in place of Zellij's tab bar: a one-row borderless pane holding `plugin location="<URL>" { role "bar" }` (ZT-012), where the URL is the plugin location of ZX-002, with `agent_command` as a comment; a pane; a one-row borderless `status-bar` pane. Every session is created from this layout (ZT-001). The bar is what says whose session is on show. Loading the plugin from this layout is safe because the inner session is started only once the panel has its permissions (ZX-041), so the panel's fetch of the URL is over and the bar finds the copy Zellij keeps and the permissions granted for that location; two sessions that fetched a plugin from its URL at once would spoil that copy (behaviour 15). It MUST carry, outside the `layout` block, the options that apply to the inner session only; as shipped, `attention { enabled false }`; and the relay bindings (ZX-003). It MUST NOT set `default_mode "locked"`: Zellij then types nothing into a pane while the session is unlocked (behaviour 16), and the sessions start locked another way (ZX-040). Zellij applies a layout file's options and bindings to the session that layout creates, over `config.kdl`, so sessions started any other way are unaffected. The options are read only when the inner session is created.
 - **Source:** `zellij/config/layouts/noc-inner.kdl`
-- **Decision:** D-061
-- **Verified by:** `zellij/e2e/nested.sh` "inner session takes its options from noc-inner.kdl"
+- **Decision:** D-061, D-087
+- **Verified by:** `zellij/e2e/nested.sh` "inner session's tab bar is noc's, with the agent button"
 
 ### ZX-037 The shipped theme pair
 - **Behavior:** `themes/noc-blue.kdl` MUST define two Zellij themes: `noc-blue` (Catppuccin Mocha with the accent, and so the selected ribbon and the focused frame, in blue `137 180 250`) and `noc-blue-away`, identical except that `frame_selected`'s `base` equals `frame_unselected`'s (`69 71 90`). The shipped layouts select the pair: `home_theme` and `away_theme` in `noc-host.kdl` and the two payloads in `noc-inner.kdl` (ZX-002, ZX-003), so the inner session wears `noc-blue` while it has the keyboard, whatever `theme` the user's `config.kdl` names, and its focused frame is drawn in the unfocused colour while the panel has it.
@@ -381,7 +382,7 @@ The panel does not read the inner session itself. The relay there (ZX-039) sends
 - **Verified by:** `zellij/src/view.rs` `setup_problems_replace_the_connected_line_until_fixed` (display only); timing UNTESTED
 
 ### ZX-023 Panes the panel opened
-- **Behavior:** The panel MUST remember, per agent, the pane id reported by a successful `p` or `s` (ZX-031). On each usable snapshot it MUST forget entries whose pane is gone or exited.
+- **Behavior:** The panel MUST remember, per agent, the pane id reported by a successful `p` or `s` (ZX-031), or by the reopening of a respawned agent (ZT-017). On each usable snapshot it MUST forget entries whose pane is gone or exited.
 - **Source:** `zellij/src/guest.rs` (`on_guest_open`, `on_guest_push`)
 - **Verified by:** UNTESTED
 
@@ -516,13 +517,13 @@ teams in Zellij is in [11-teams.md](11-teams.md).
 - **Verified by:** `zellij/src/guest.rs` `an_agent_opens_where_it_is_open_and_otherwise_in_its_teams_session`; `zellij/e2e/nested.sh` "the agent has a tab in its team's session", "the agent that was already open there got no second tab"
 
 ### ZT-014 The running sessions, and ending one
-- **Behavior:** For the Sessions section ([07-zellij-panel.md](07-zellij-panel.md) ZR-038) the panel MUST read which inner sessions are running: the names in the live sessions of `get_session_list` that are inner sessions of the pair (ZT-001), with the session on show added when Zellij does not list it yet. It reads them on a tick when at least `1.0` s have passed since the last reading, and at once when a session is shown from the section or one was ended; when another session comes on show (ZT-002, ZT-003) it marks that one at once, adding it to the list if it is not there, and reads again on the next tick. The ShowSession intent (ZK-036) MUST show the named session (ZT-002), give the keys back to the Agents section and, when the panel has the keyboard, hand it to the guest pane (`action focus-previous-pane`, ZX-016); for the session already on show only the keys and the keyboard move. The EndSession intent MUST run `zellij kill-session <name>` with context `zellij-noc=end-session` and `zellij-noc-title=<name>`, and nothing when permissions are not granted, or the name is the inner session's or not an inner session of the pair. On exit `0` the notice is `ended <label>` and what the panel kept of that session is dropped; otherwise it is `could not end <label>: <compacted stderr>`. Ending the session on show makes the guest pane show the inner session (ZT-005). The inner session is never ended by the panel.
+- **Behavior:** For the Teams section ([07-zellij-panel.md](07-zellij-panel.md) ZR-038) the panel MUST read which inner sessions are running: the names in the live sessions of `get_session_list` that are inner sessions of the pair (ZT-001), with the session on show added when Zellij does not list it yet. It reads them on a tick when at least `1.0` s have passed since the last reading, and at once when a session is shown from the section or one was ended; when another session comes on show (ZT-002, ZT-003) it marks that one at once, adding it to the list if it is not there, and reads again on the next tick. The ShowSession intent (ZK-036) MUST show the named session (ZT-002), give the keys back to the Agents section and, when the panel has the keyboard, hand it to the guest pane (`action focus-previous-pane`, ZX-016); for the session already on show only the keys and the keyboard move. The EndSession intent MUST run `zellij kill-session <name>` with context `zellij-noc=end-session` and `zellij-noc-title=<name>`, and nothing when permissions are not granted, or the name is the inner session's or not an inner session of the pair. On exit `0` the notice is `ended <label>` and what the panel kept of that session is dropped; otherwise it is `could not end <label>: <compacted stderr>`. Ending the session on show makes the guest pane show the inner session (ZT-005). The inner session is never ended by the panel.
 - **Source:** `zellij/src/guest.rs` (`list_sessions`, `list_sessions_if_due`, `show_and_focus`, `end_session`, `on_end_session`, `adopt_session`); `zellij/src/main.rs` (`on_panel_tick`, `on_command_result`)
 - **Decision:** D-082
 - **Verified by:** `zellij/e2e/nested.sh` "the sidebar lists the running sessions, the one on show marked", "Enter on a session's row shows that session", "and hands it the keyboard", "x on a team session's row ends it, once confirmed", "and the section lists the inner session alone"; the refusals and the failed end UNTESTED
 
 ### ZT-015 `Alt [` / `Alt ]`: the previous or next session
-- **Behavior:** On a `zellij-noc.team` message whose trimmed payload is `next` or `previous`, with permissions granted, the panel MUST: while a move is under way (ZT-003), set the notice `still changing sessions` and do nothing else; otherwise read the running sessions anew (ZT-014) and take, in the Sessions section's order (the teams' sessions by name, then the inner session), the one after the session on show for `next` or before it for `previous`, wrapping around at either end; a session on show that is not listed counts as standing before the first. That session MUST be shown and given the keyboard as by the ShowSession intent (ZT-014). With no other session running the notice is `no other team session is running`. Any other payload is ignored. Sessions that are not running are not visited: `o` or `Enter` starts a team's session.
+- **Behavior:** On a `zellij-noc.team` message whose trimmed payload is `next` or `previous`, with permissions granted, the panel MUST: while a move is under way (ZT-003), set the notice `still changing sessions` and do nothing else; otherwise read the running sessions anew (ZT-014) and take, in the Teams section's order (the teams' sessions by name, then the inner session), the one after the session on show for `next` or before it for `previous`, wrapping around at either end; a session on show that is not listed counts as standing before the first. That session MUST be shown and given the keyboard as by the ShowSession intent (ZT-014). With no other session running the notice is `no other team session is running`. Any other payload is ignored. Sessions that are not running are not visited: `o` or `Enter` starts a team's session.
 - **Source:** `zellij/src/guest.rs` (`cycle_direction`, `cycled_session`, `cycle_session`); `zellij/src/main.rs` (`handle_pipe`, `PIPE_TEAM`); `zellij/config/layouts/noc-host.kdl`
 - **Decision:** D-055
 - **Verified by:** `zellij/src/guest.rs` `the_team_keys_cycle_through_the_running_sessions`; `zellij/e2e/nested.sh` "the section marks the inner session", "Alt-] shows the next running session", "and it has the keyboard", "and the section marks the team's session", "Alt-[ shows the previous one, wrapping around", "and the section marks the inner session again"; the notices UNTESTED
@@ -533,10 +534,22 @@ teams in Zellij is in [11-teams.md](11-teams.md).
 - **Verified by:** `zellij/src/guest.rs` `the_tab_a_new_session_came_with_is_closed_once_the_agent_has_its_own`; `zellij/e2e/nested.sh` "the tab the session was created with is closed"
 
 ### ZT-012 The bar role
-- **Behavior:** The plugin can draw a session's tab bar with the team in place of the word "Zellij". No shipped layout loads it (ZX-035); it is kept for a layout that can load it safely, and a user who starts the inner session only after the plugin has been fetched may put `plugin location="<URL>" { role "bar" }` in place of `tab-bar`. The bar role draws one row: a label, then the session's tabs in position order. The label is the session's name after its first `--`, or `no-team` when there is none or nothing follows it, bold, in the colour of the active tab. Each tab is its name with control characters dropped (`Enter name...` for the active tab while it is being renamed and is empty), followed by ` (FULLSCREEN)` and ` (SYNC)` when those are on, with a space either side, in the theme's `ribbon_selected` colours when active and `ribbon_unselected` otherwise, after one blank column and before an arrow (`U+E0B0`) in the tab's background colour, or, when the terminal has no arrow glyphs, followed by one blank column. When the tabs do not all fit, the bar MUST show the active tab, then as many neighbours as fit, adding the next one and then the previous one in turn, with a marker `← +N` before and `+N →` after for the tabs left out; an active tab that does not fit alone is cut with `…`. Only the tabs have a background colour: the label, the gaps, the arrows and the rest of the row are drawn on the terminal's own background, so the bar looks like the shell around it. A left click on a tab MUST switch to it, and on a marker to the nearest tab it stands for; scrolling up or down MUST switch to the next or previous tab. The bar is not selectable and draws again on every `TabUpdate` and `ModeUpdate`, so it follows the theme the relay sets (ZX-019).
+- **Behavior:** The plugin draws each inner session's tab bar (ZX-035), with the team in place of the word "Zellij" and an agent button at its right end. The bar role draws one row: a label, then the session's tabs in position order, then the button. The label is the session's name after its first `--`, or `no-team` when there is none or nothing follows it, bold, in the colour of the active tab. Each tab is its name with control characters dropped (`Enter name...` for the active tab while it is being renamed and is empty), followed by ` (FULLSCREEN)` and ` (SYNC)` when those are on, with a space either side, in the theme's `ribbon_selected` colours when active and `ribbon_unselected` otherwise, after one blank column and before an arrow (`U+E0B0`) in the tab's background colour, or, when the terminal has no arrow glyphs, followed by one blank column. The button is `+ agent`, drawn as a tab that is not active, in the last columns of the row; the tabs MUST leave those columns free, and when the label leaves no room for it the button is not drawn. When the tabs do not all fit, the bar MUST show the active tab, then as many neighbours as fit, adding the next one and then the previous one in turn, with a marker `← +N` before and `+N →` after for the tabs left out; an active tab that does not fit alone is cut with `…`. Only the tabs and the button have a background colour: the label, the gaps, the arrows and the rest of the row are drawn on the terminal's own background, so the bar looks like the shell around it. A left click on a tab MUST switch to it, and on a marker to the nearest tab it stands for; scrolling up or down MUST switch to the next or previous tab. A left click on the button MUST open a command pane (`open_command_pane`) running `agent_command` (ZH-017), where Zellij opens a new pane, in the working directory of the focused pane when that is a terminal (`get_focused_pane_info`, `get_pane_cwd`), which is the directory Zellij gives a new terminal pane, and otherwise in the directory Zellij picks. The agent it starts joins the session's team (ZT-016). The bar is not selectable and draws again on every `TabUpdate` and `ModeUpdate`, so it follows the theme the relay sets (ZX-019).
 - **Source:** `zellij/src/bar.rs`; `zellij/src/guest.rs` (`team_label`); `zellij/config/layouts/noc-inner.kdl`
-- **Decision:** D-081
-- **Verified by:** `zellij/src/bar.rs` `the_bar_starts_with_the_team_and_keeps_the_active_tab_in_view`, `the_bar_fills_its_row_and_knows_where_its_tabs_are`, `a_tab_says_what_zellijs_own_bar_says`; in a running pair UNTESTED
+- **Decision:** D-081, D-087
+- **Verified by:** `zellij/src/bar.rs` `the_bar_starts_with_the_team_and_keeps_the_active_tab_in_view`, `the_bar_fills_its_row_and_knows_where_its_tabs_and_button_are`, `the_agent_button_runs_claude_unless_told_otherwise`, `a_tab_says_what_zellijs_own_bar_says`; `zellij/e2e/nested.sh` "inner session's tab bar is noc's, with the agent button", "the inner session's tab bar names no team", "the tab bar names the team"; a click on the button UNTESTED
+
+### ZT-016 A new agent joins the team of its session
+- **Behavior:** After each snapshot of the whole list (not search results), the panel MUST put each new agent in no team that was started in a team's session in that team, by running `noc team set <team> <agent id>` with the context of the JoinTeam intent ([07-zellij-panel.md](07-zellij-panel.md) ZK-037), whose result sets the same notice. An agent is new when it was not in the panel's first snapshot; it is considered from the snapshot it first appears in for `30` s and then never again, and is dropped at once when it has a team. It was started in a team's session when the newest of its Zellij bindings usable for navigation names a session `<guest_session>--<team>` that is that team's session (ZT-001). So `claude` typed in any pane of a team's session, and the bar's agent button (ZT-012), make an agent of that team, while an agent the user later takes out of the team, or one that was running before the panel started, is left as it is. Agents with no Zellij binding (a background session, D-050) are not touched; `noc spawn --team` names their team. Nothing is run while permissions are not granted. The Go side knows nothing of this: the binding is a generic registry fact, and reading a team from it is the frontend's (D-034).
+- **Source:** `zellij/src/guest.rs` (`session_team`, `NewAgents`, `teams_to_join`, `join_session_teams`); `zellij/src/main.rs` (`on_registry_payload`); `zellij/src/panel.rs` (`on_command_result`)
+- **Decision:** D-088
+- **Verified by:** `zellij/src/guest.rs` `a_new_agent_joins_the_team_of_the_session_it_started_in`; in a running pair UNTESTED
+
+### ZT-017 A respawned agent is opened again
+- **Behavior:** When `noc respawn` for an agent exits `0` ([07-zellij-panel.md](07-zellij-panel.md) ZK-038), the panel MUST open the agent again and give it the keyboard. When no move is under way (ZT-003) and the last snapshot of the session on show holds a pane of the agent, live or exited (the pane the panel opened for it, or else the first whose command is `noc attach <id>`), the panel MUST run in that session `action new-pane --in-place --close-replaced-pane --pane-id terminal_<pane> [--cwd <workspace path>] -- <noc_bin> attach <id>`, then `action focus-pane-id` with the id it prints, then, in the host session, `action focus-previous-pane`, with context `zellij-noc=guest-open` and the agent's id, so the new pane is remembered as the agent's (ZX-023). The new client takes the old one's place in its tab and the old pane is closed. Otherwise the panel MUST do what `Enter` does for the agent (ZT-006).
+- **Source:** `zellij/src/guest.rs` (`respawned_agent_pane`, `replace_pane_args`, `guest_reopen_agent`, `REPLACE_SCRIPT`); `zellij/src/panel.rs` (`on_respawn_result`)
+- **Decision:** D-089
+- **Verified by:** `zellij/src/guest.rs` `a_respawned_agent_is_reopened_in_place_of_its_old_pane`; in a running pair UNTESTED
 
 ## 11. Build
 
@@ -650,14 +663,14 @@ teams in Zellij is in [11-teams.md](11-teams.md).
   | 3 | the sidebar runs a registry watcher | a process whose command line ends in `zellij-noc-registry-watch=<host>` exists within 10 s |
   | 4 | guest pane keeps exactly one client on the inner session | inner client count is 1 |
   | 5 | the keyboard starts in the inner session | host focus is the guest pane |
-  | 6 | inner session takes its options from noc-inner.kdl | screen row 1 contains `Zellij ` and not `running`: the sessions box is off |
-  | 7 | the inner session's tab bar names the session | screen row 1 contains `Zellij (<inner>)` |
+  | 6 | inner session's tab bar is noc's, with the agent button | within 10 s, screen row 1 contains `+ agent` |
+  | 7 | the inner session's tab bar names no team | screen row 1 starts ` no-team ` |
   | 8 | the inner session starts locked | after `Ctrl t` and `n` typed into the inner session, its tab count is unchanged |
   | 9 | unlocked, the inner session still types into its pane | after `Ctrl g`, `echo typed-$((40+2))` and `Enter`, the screen shows `typed-42` within 5 s; `Ctrl g` then locks it again |
   | 10 | Alt-m gives the keyboard to the sidebar | host focus becomes the panel within 5 s |
-  | 11 | inner session wears the away theme while the sidebar has the keyboard | the dominant background colour of screen row 1 changed |
+  | 11 | inner session wears the away theme while the sidebar has the keyboard | the colour of screen row 2 at column 40 (the inner session's focused frame) changed |
   | 12 | Alt-m gives the keyboard back | host focus becomes the guest pane |
-  | 13 | inner session returns to its home theme | row 1 colour equals the first reading |
+  | 13 | inner session returns to its home theme | row 2 colour equals the first reading |
   | 14 | Enter opens the agent in a new inner tab named after it | an inner tab `E2E agent` exists within 10 s |
   | 15 | the new tab runs noc attach for that agent | an inner pane command matches `attach agent-e2e` |
   | 16 | the keyboard follows into the inner session | host focus becomes the guest pane |
@@ -674,14 +687,14 @@ teams in Zellij is in [11-teams.md](11-teams.md).
   | 27 | Alt-o shows it again | it reports false |
   | 28 | Enter on a team's agent creates the team's session | with the fake registry putting `Second agent` in team `auth`, and that agent searched for and opened, the session `<inner>--auth` is running within 10 s |
   | 29 | the guest pane's client moves to that session | that session has 1 client within 10 s |
-  | 30 | the tab bar names the team's session | screen row 1 contains `Zellij (<inner>--auth)` |
+  | 30 | the tab bar names the team | screen row 1 starts ` auth ` |
   | 31 | the agent has a tab in its team's session | the session has a tab `Second agent` within 10 s |
   | 32 | the tab the session was created with is closed | the session has 1 tab within 10 s |
   | 33 | the team's session starts locked too | after `Ctrl t` and `n` typed into it, its tab count is still 1 |
   | 34 | the inner session keeps running, with no client | it is listed, not `EXITED`, with 0 clients |
   | 35 | the keyboard is in the session | host focus is the guest pane |
   | 36 | an agent in no team opens in the inner session | after `E2E agent` is searched for and opened, the inner session has 1 client within 10 s |
-  | 37 | whose tab bar names it | screen row 1 contains `Zellij (<inner>)` |
+  | 37 | whose tab bar names no team | screen row 1 starts ` no-team ` |
   | 38 | the team's session keeps its tab | the session still has 1 tab |
   | 39 | the agent that was already open there got no second tab | the inner tab count is that of check 15 |
   | 40 | a team with no agent at work is listed under Quiet teams | with the list grouped by team, the screen shows `▸ Quiet teams  1`: the team's one agent is Quiet |
@@ -689,17 +702,17 @@ teams in Zellij is in [11-teams.md](11-teams.md).
   | 42 | and gives it the keyboard | host focus becomes the guest pane |
   | 43 | when the session on show ends, the guest pane shows the inner session | after `kill-session <session>`, the inner session has 1 client within 10 s |
   | 44 | and the team's session is made again when its agent is opened | after `Second agent` is opened again, the session has 1 client within 10 s; the host session's client was not detached, or the keys would not have reached the panel |
-  | 45 | the sidebar lists the running sessions, the one on show marked | the Sessions title row ends `2`, and under it is `→ auth` |
+  | 45 | the sidebar lists the running sessions, the one on show marked | the Teams title row ends `2`, and under it is `→ auth` |
   | 46 | Enter on a session's row shows that session | after `Tab`, `G` and `Enter` in the panel, the inner session has 1 client within 10 s |
   | 47 | and hands it the keyboard | host focus becomes the guest pane |
-  | 48 | the section marks the inner session | the Sessions section's marked row (`→`) is `no-team` within 5 s |
+  | 48 | the section marks the inner session | the Teams section's marked row (`→`) is `no-team` within 5 s |
   | 49 | Alt-] shows the next running session | after `Alt ]`, the team's session has 1 client within 10 s |
   | 50 | and it has the keyboard | host focus is the guest pane |
   | 51 | and the section marks the team's session | the marked row is `auth` within 5 s |
   | 52 | Alt-[ shows the previous one, wrapping around | after `Alt [`, the inner session has 1 client within 10 s |
   | 53 | and the section marks the inner session again | the marked row is `no-team` within 5 s |
   | 54 | x on a team session's row ends it, once confirmed | after `Tab`, `gg`, `x` and `y`, the team's session is not running within 10 s |
-  | 55 | and the section lists the inner session alone | the Sessions title row ends `1` |
+  | 55 | and the section lists the inner session alone | the Teams title row ends `1` |
   | 56 | detaching the inner session's client detaches the host too | after `Ctrl g` (the inner session starts locked, ZX-040), `Ctrl o` and `d` typed into the inner session, host client count is 0 within 8 s |
   | 57 | and the guest pane attaches to the inner session again | the inner session has 1 client within 8 s; the pair is then attached again |
   | 58 | Alt-d detaches the host client | host client count is 0 |
@@ -784,8 +797,9 @@ confirmed by running it.
     it ends longer than the plugin, and the plugin fails to load (`type
     mismatch` from the one, `No such file or directory` from the other) in
     every session until the file is removed. Seen with the host session's
-    panel and a tab bar loaded from the inner layout, which is why that
-    layout loads no plugin (ZX-035).
+    panel and a tab bar loaded from the inner layout, which is why the
+    inner session starts only once the panel has its permissions (ZX-041,
+    ZX-035).
 16. A key that the current mode does not bind is typed into the focused pane
     only in Locked mode and in the session's default mode; in any other mode
     it does nothing. So in a session with `default_mode "locked"`, Normal

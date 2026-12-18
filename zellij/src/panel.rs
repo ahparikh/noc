@@ -689,7 +689,10 @@ impl State {
                     .app
                     .set_error(format!("noc returned non-UTF-8 output: {e}")),
                 Ok(text) => match parse_snapshot(text) {
-                    Ok(snapshot) => self.app.apply_snapshot(snapshot, Transport::Poll),
+                    Ok(snapshot) => {
+                        self.app.apply_snapshot(snapshot, Transport::Poll);
+                        self.join_session_teams();
+                    }
                     Err(e) => self.app.set_error(e),
                 },
             }
@@ -731,7 +734,8 @@ impl State {
     }
 
     /// The agent stays in the list: a respawn keeps the session, so the
-    /// next snapshot shows it again as the provider reports it.
+    /// next snapshot shows it again as the provider reports it. Its pane is
+    /// opened again, and given the keyboard.
     pub fn on_respawn_result(
         &mut self,
         exit: Option<i32>,
@@ -741,6 +745,9 @@ impl State {
         let title = context.get(KEY_TITLE).cloned().unwrap_or_default();
         if exit == Some(0) {
             self.app.set_notice(format!("respawned {title}"));
+            if let Some(id) = context.get(KEY_AGENT) {
+                self.guest_reopen_agent(id);
+            }
             self.refresh();
         } else {
             let detail = compact_error(&lossy(stderr));
@@ -786,6 +793,11 @@ impl State {
         let team = context.get(KEY_TITLE).cloned().unwrap_or_default();
         self.app
             .set_notice(team_result_notice(joined, exit, &lossy(stderr), &team));
+        if exit == Some(0) {
+            if let Some(id) = context.get(KEY_AGENT).cloned() {
+                self.guest_move_agent(&id, if joined { &team } else { "" });
+            }
+        }
         self.refresh();
         true
     }
@@ -1260,7 +1272,7 @@ mod tests {
         let (redraw, intent) = process_key(&mut app, &tab);
         assert!(redraw && intent.is_none());
         assert_eq!(app.focus, Focus::Agents);
-        assert_eq!(app.notice.as_deref(), Some("no session is listed yet"));
+        assert_eq!(app.notice.as_deref(), Some("no team is listed yet"));
         // Shift Tab: into the agent's details, and out again.
         process_key(&mut app, &details);
         assert_eq!((app.focus, app.source), (Focus::Details, Focus::Agents));
@@ -1305,7 +1317,7 @@ mod tests {
         assert_eq!(app.focus, Focus::Agents);
         assert_eq!(
             app.notice.as_deref(),
-            Some("sessions are closed; S opens them")
+            Some("teams are closed; S opens them")
         );
         process_key(&mut app, &key('S'));
     }

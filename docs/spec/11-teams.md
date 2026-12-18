@@ -19,8 +19,8 @@ session of its own.
 | `noc team`, `noc teams`, `noc spawn`, `--team`, the `TEAM` column, `team:<name>` in search | [03-cli.md](03-cli.md) |
 | How the team, lead and parent are stored | [04-server.md](04-server.md) |
 | The sidebar's `group_by`, the `v` key, team headings and the lead mark; the `o` key | [07-zellij-panel.md](07-zellij-panel.md) |
-| Team sessions: a session per team, moving between them, the session an agent opens in, the tab bar that names the team (ZT-001 to ZT-006, ZT-012, ZT-013, ZT-015) | [08-zellij-host.md](08-zellij-host.md) §10 |
-| Why | [DECISIONS.md](../DECISIONS.md) D-070, D-071, D-072, D-076, D-080, D-081 |
+| Team sessions: a session per team, moving between them, the session an agent opens in, the tab bar that names the team and starts agents, a new agent joining its session's team, a pane following its agent to a new team (ZT-001 to ZT-006, ZT-012 to ZT-018) | [08-zellij-host.md](08-zellij-host.md) §10 |
+| Why | [DECISIONS.md](../DECISIONS.md) D-070, D-071, D-072, D-076, D-080, D-081, D-087, D-088 |
 
 ## Scope
 
@@ -97,6 +97,6 @@ Requirement prefix: `ZT`.
 - **Whether a new tab can take both a layout and the agent's command** in Zellij 0.46 (ZT-008). If not, the tab is opened and the extra panes are added afterwards.
 - **A team across machines.** A session lives on one machine. Agents of the team that run elsewhere ([10-remote-nodes.md](10-remote-nodes.md)) would open as tabs over SSH, unless and until sessions can live on a remote host.
 - **Sessions without teams.** Whether the user can make a session by hand, or only by having a team.
-- **Sessions that are no longer needed.** A session keeps running after its team's last agent is gone, until it is ended from the Sessions section (`x`). Whether noc should end it, or offer to.
+- **Sessions that are no longer needed.** A session keeps running after its team's last agent is gone, until it is ended from the Teams section (`x`). Whether noc should end it, or offer to.
 - **A team that is finished.** A team whose agents are all Quiet rests behind the `Quiet teams` row ([07-zellij-panel.md](07-zellij-panel.md) ZG-020), and wakes whole when its name is used again. Whether a team needs an end that is recorded, so that an old name starts a new team.
 - **Many teams.** Whether folded groups need a limit or their own search.

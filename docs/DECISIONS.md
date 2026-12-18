@@ -889,6 +889,10 @@ through Sessions it would be about a session, never an agent. A team with a sess
 agent shows as `no agents`; a team with agents but no session is not in
 the section.
 
+The Sessions section is titled **Teams** since D-087: every row is a team's
+session (or `no-team`), and "session" is a Zellij word the user need not
+think in.
+
 ### D-083: a team with no agent at work rests behind one row
 
 Grouped by team, the teams whose agents are all Quiet are listed last,
@@ -955,6 +959,75 @@ waiting (a suspended pane) left the inner session at 80 by 24.
 **Consequence:** the bar says `Zellij (noc--auth)` where `auth` would do.
 A bar of noc's own needs a way to load that is not a race: a plugin
 fetched to a file by the installer, or a separate small plugin.
+
+Superseded by D-087: D-084 removed the race.
+
+### D-087: the inner sessions have noc's tab bar, with an agent button
+
+`layouts/noc-inner.kdl` loads the plugin as `role "bar"` in place of
+Zellij's tab bar. The bar starts with the team, shows the tabs as Zellij's
+bar does, and ends with `+ agent`, which opens a command pane running
+`claude` (`agent_command`) in the focused pane's directory.
+
+**Why:** the screen must say which team is on show, and `Zellij
+(noc--auth)` says it with noise. D-081 kept Zellij's bar only because a
+plugin in the inner layout raced the panel for the plugin's first fetch;
+since D-084 the inner session starts after the panel has its permissions,
+so the fetch is over and the permissions are granted for that location
+when the bar loads. Starting an agent where you are working is the most
+common thing done in a team's session, and a click in the bar is where the
+tabs already are. The directory is the focused terminal's because that is
+where Zellij starts a new terminal pane, so the button does what opening a
+pane and typing `claude` would.
+**Consequence:** the bar has no "[ N running ]" box and no session name, so
+`session_indicator` and `hide_session_name` left the inner layout. A user
+who wants Zellij's bar puts `plugin location="tab-bar"` back.
+
+### D-088: a new agent takes its team from the session it started in, in the frontend
+
+The sidebar puts a new agent in no team whose newest Zellij binding names
+a team's session in that team, once, within 30 s of its first appearance.
+The Go side is unchanged.
+
+**Why:** the binding (`ZELLIJ_SESSION_NAME` recorded by the hook) is
+already a generic registry fact, and reading a team out of a Zellij session
+name is Zellij logic, which the Go code must not have (D-014, D-034). An
+environment variable such as `NOC_TEAM` would keep it out of Go too, but
+nothing can set a different value in each team's session without generated
+configuration (D-056). Doing it once, for agents that appear while the
+sidebar runs, keeps a later "leave team" from being undone on the next
+poll and leaves agents from before the sidebar started alone.
+**Consequence:** it needs the sidebar running, and an agent started while
+it is not stays in no team. `noc spawn` agents have no binding and take
+their team from `--team`.
+
+### D-089: a respawned agent is reopened in place
+
+After `noc respawn` succeeds, the sidebar replaces the agent's pane in the
+session on show with a new `noc attach` client (`new-pane --in-place
+--close-replaced-pane`) and gives it the keyboard; with no pane there it
+does what `Enter` does.
+
+**Why:** a respawn ends the background session the pane's client was
+attached to, which left a dead pane: the user opened the agent again
+elsewhere and went back to close the old one. Replacing the pane keeps its
+place in the tab and puts the user back in the agent in one step.
+**Consequence:** a pane of the agent in a session that is not on show is
+left as it is.
+
+### D-090: agent panes close when the agent exits
+
+Every pane noc opens for an agent (the sidebar's `Enter`, `p`, `s`, the
+reopening after a respawn, and the bar's `🤖`) is opened with Zellij's
+`--close-on-exit`.
+
+**Why:** quitting Claude with `Ctrl c` left Zellij's exited-command pane
+behind, which took a second `Ctrl c` to close; nobody re-runs an agent
+from that pane, since the sidebar opens it again. The bar's button runs
+the CLI because the plugin API cannot open a pane that closes on exit.
+**Consequence:** when `noc attach` fails, its message disappears with the
+pane. A respawn whose old client exits first finds the pane gone, and the
+sidebar then opens the agent as `Enter` does.
 
 ### D-084: the host session starts the inner session, and every session comes up one way
 
@@ -1319,7 +1392,7 @@ beside an agent is the one you want when you look at it. Zellij cannot move
 a tab between sessions, and a tab may hold work worth keeping after the
 agent is gone.
 **Consequence:** changing an agent's team changes where it is listed, not
-where it is open. Two agents side by side in one tab is still allowed, and
+where it is open, except for the pane D-091 moves. Two agents side by side in one tab is still allowed, and
 such a tab belongs to neither.
 
 ### D-013: completion is separate and reversible *(planned)*
@@ -1371,3 +1444,24 @@ Not decided, and not blocking current work:
 | D-001 | Folded into D-021 |
 | D-045 | Folded into D-046 |
 | D-037, D-052, D-053 | Folded into D-055 and D-056 |
+
+### D-091: a team change moves the agent's pane, when that ends only a client
+
+When the sidebar puts an agent in a team or takes it out, a pane noc
+opened for it (`noc attach`) in another session is closed there and the
+agent is opened in its new team's session, as `Enter` does. Only a Claude
+background session's live pane moves; a live pane of any other agent
+stays, with a notice.
+
+**Why:** a session per team is a view of a team, and an agent that left it
+but stays open there makes the view wrong; finding it and closing the old
+pane by hand was the chore. Zellij cannot move a pane between sessions, so
+moving is closing and opening. For a background session that is free: the
+pane is a client, and the session runs on. For an interactive one, closing
+the pane ends the process, and possibly a turn in progress, so it is not
+done for the user.
+**Consequence:** the new team's session comes on show, so a team change
+takes you to the agent. Other panes of the agent's old tab (a shell in its
+worktree) stay behind. The old pane is closed only once the client has
+left its session, so closing a session's last pane cannot end it under the
+client.

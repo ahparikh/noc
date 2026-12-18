@@ -205,6 +205,8 @@ impl ZellijPlugin for State {
             return;
         }
         if self.role == Role::Bar {
+            self.bar.agent_command =
+                bar::agent_command(configuration.get("agent_command").map(String::as_str));
             set_selectable(false);
             subscribe(&[
                 EventType::ModeUpdate,
@@ -402,10 +404,15 @@ impl State {
         self.follow_details_window();
         self.sync_panel_selectable();
         self.signal_keyboard_moves();
-        if self.panel_has_keyboard() {
+        let has = self.panel_has_keyboard();
+        if has {
             self.followed_agent = None;
         }
-        self.follow_shown_session()
+        // Away only once Zellij says the guest pane has the keyboard.
+        let away = self.guest_has_keyboard() == Some(true);
+        let away_changed = self.app.away != away;
+        self.app.away = away;
+        self.follow_shown_session() | away_changed
     }
 
     fn on_panel_tick(&mut self) -> bool {
@@ -414,6 +421,8 @@ impl State {
         self.sync_panel_selectable();
         let mut redraw = self.permissions_granted && self.read_shown_session();
         self.start_guest();
+        // A move that gave up leaves no push to close moved panes on.
+        self.close_pending_panes();
         redraw |= self.list_sessions_if_due();
         redraw |= self.watch_guest();
         self.watch_registry();
@@ -466,7 +475,10 @@ impl State {
         let mut changed = false;
         for frame in frames {
             match frame {
-                Ok(snapshot) => self.app.apply_snapshot(snapshot, Transport::Pipe),
+                Ok(snapshot) => {
+                    self.app.apply_snapshot(snapshot, Transport::Pipe);
+                    self.join_session_teams();
+                }
                 Err(e) => self
                     .app
                     .set_error(format!("invalid registry snapshot: {e}")),

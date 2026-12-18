@@ -8,12 +8,22 @@
 // never read this file, so the options below do not change them.
 
 // The first tab, and the frame of every tab opened later. This is Zellij's
-// default layout; change it freely. The tab bar starts with the session's
-// name, which says whose session you are looking at: "Zellij (noc)" for the
-// agents in no team, "Zellij (noc--<team>)" for a team.
+// default layout with noc's tab bar in place of Zellij's; change it freely.
+// noc's bar starts with the team whose session you are looking at ("no-team"
+// for the agents in no team), then the tabs as Zellij draws them, and ends
+// with two buttons that open a pane in the directory a new terminal pane
+// would get: "+" a shell, and the robot `agent_command`, in a pane that
+// closes when the agent exits. An agent started in a team's session joins
+// that team. The plugin location must be the one
+// loaded in layouts/noc-host.kdl. For Zellij's own bar, put back
+// `plugin location="tab-bar"`.
 layout {
     pane size=1 borderless=true {
-        plugin location="tab-bar"
+        plugin location="https://github.com/ahparikh/noc/releases/download/v0.5.0/zellij-noc.wasm" {
+            role "bar"
+            // The command the robot button runs, split on spaces.
+            // agent_command "claude"
+        }
     }
     pane
     pane size=1 borderless=true {
@@ -30,24 +40,11 @@ layout {
 // nothing into a pane while the session is unlocked. `inner_mode` in
 // layouts/noc-host.kdl starts the sessions locked instead.
 
-// The tab bar's "[ N running ]" box with the other sessions and the inbox.
-// The sidebar already lists what needs you.
-session_indicator false
-
 // Zellij's own tracking of what panes need: the markers on frames and tabs,
 // the inbox, the session card and desktop notifications. The sidebar does
 // this for agents.
 attention {
     enabled false
-}
-
-ui {
-    pane_frames {
-        // The session's name stays on show, whatever config.kdl says: it
-        // is what tells one team's session from another's. The tab bar
-        // starts "Zellij (noc--<team>)".
-        hide_session_name false
-    }
 }
 
 // Typed by the sidebar, never by you: switch this session's theme when the
@@ -59,10 +56,10 @@ ui {
 keybinds {
     shared {
         bind "Ctrl Alt Shift F11" {
-            MessagePlugin "https://github.com/ahparikh/noc/releases/download/v0.4.1/zellij-noc.wasm" { floating true; role "relay"; name "zellij-noc.relay"; payload "theme noc-blue-away"; };
+            MessagePlugin "https://github.com/ahparikh/noc/releases/download/v0.5.0/zellij-noc.wasm" { floating true; role "relay"; name "zellij-noc.relay"; payload "theme noc-blue-away"; };
         }
         bind "Ctrl Alt Shift F12" {
-            MessagePlugin "https://github.com/ahparikh/noc/releases/download/v0.4.1/zellij-noc.wasm" { floating true; role "relay"; name "zellij-noc.relay"; payload "theme noc-blue"; };
+            MessagePlugin "https://github.com/ahparikh/noc/releases/download/v0.5.0/zellij-noc.wasm" { floating true; role "relay"; name "zellij-noc.relay"; payload "theme noc-blue"; };
         }
     }
 }

@@ -21,7 +21,7 @@ layout {
             // the setup script again does for you. Zellij asks for
             // the plugin's permissions once per location, in the sidebar.
             // Every setting of the sidebar is in this block.
-            plugin location="https://github.com/ahparikh/noc/releases/download/v0.4.1/zellij-noc.wasm" {
+            plugin location="https://github.com/ahparikh/noc/releases/download/v0.5.0/zellij-noc.wasm" {
                 // The noc executable. A bare name is looked up on the PATH
                 // Zellij was started with; an absolute path always works.
                 noc_bin "noc"
@@ -129,7 +129,7 @@ keybinds clear-defaults=true {
         bind "Alt o" { FocusPreviousPane; ToggleFocusFullscreen; }
 
         // Alt ] / Alt [: show the next / previous team's session in the
-        // guest pane, in the order of the sidebar's Sessions section (the
+        // guest pane, in the order of the sidebar's Teams section (the
         // teams, then the agents in no team), and give it the keyboard.
         // Only running sessions are visited; `o` or Enter in the sidebar
         // starts a team's session.

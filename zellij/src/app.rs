@@ -1210,14 +1210,15 @@ impl ZellijNoc {
 
     /// A left click on a row of the panel. On the status line it opens or
     /// closes the status box; anywhere else it closes it. Returns whether
-    /// anything changed.
-    pub fn click(&mut self, row: isize) -> bool {
+    /// anything changed, and whether the click opened the status box, which
+    /// asks for a release check as `u` does.
+    pub fn click(&mut self, row: isize) -> (bool, bool) {
         let on_status = usize::try_from(row).ok() == self.status_row && self.status_row.is_some();
         if on_status {
             self.toggle_info();
-            true
+            (true, self.show_info)
         } else {
-            std::mem::take(&mut self.show_info)
+            (std::mem::take(&mut self.show_info), false)
         }
     }
 

@@ -241,7 +241,7 @@ sidebar opened.
 Everything is in the `plugin` block of `layouts/noc-host.kdl`:
 
 ```kdl
-plugin location="https://github.com/ahparikh/noc/releases/download/v0.5.0/zellij-noc.wasm" {
+plugin location="https://github.com/ahparikh/noc/releases/download/v0.5.1/zellij-noc.wasm" {
     noc_bin "noc"
     guest_session "noc"
     icons "unicode"
@@ -282,7 +282,8 @@ newer plugin release exists.
 
 Click that last row, or press `i` in the sidebar, for a small box that says it
 in words: the connection, any problem, the version you are running and the
-newer one. The click works whichever side has the keyboard. Click again, or
+newer one. Opening it with a click also checks for a newer release, as `u`
+does. The click works whichever side has the keyboard. Click again, or
 `Esc`, to close it.
 
 When a setting is unusable the sidebar carries on without the affected
@@ -414,8 +415,8 @@ row, or `i`) names both versions.
 
 It finds out by asking GitHub, with `curl`, where the repository's "latest
 release" link points: once when the sidebar starts and every six hours
-after. Press `u` in the sidebar to check at once; it answers on the status
-line (`v0.1.2 is available`, or that yours is the latest). Nothing is
+after. Press `u` in the sidebar, or click the dot's row to open the status
+box, to check at once; it answers on the status line (`v0.1.2 is available`, or that yours is the latest). Nothing is
 downloaded. If `curl` or the network is missing, no
 marker shows. `update_check "false"` turns the check off.
 

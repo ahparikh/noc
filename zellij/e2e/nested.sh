@@ -430,6 +430,21 @@ keys Tab
 sleep 0.3
 keys g g # the first row: the team's session
 sleep 0.3
+rm -f "$ROOT/target/e2e/spawns.log"
+keys a
+check "a on a team's row asks where a new agent should work" wait_for 5 screen_says "New agent in auth"
+keys Enter
+check "a on a team's row starts an agent that opens in the team's session" \
+	wait_for 10 sh -c "env -u ZELLIJ -u ZELLIJ_SESSION_NAME zellij --session '$TEAM_SESSION' action list-tabs | grep -q 'Spawned agent'"
+check "in a worktree of its own, with no prompt" \
+	grep -q -x -- "spawn --no-prompt --team auth --dir /tmp --worktree" "$ROOT/target/e2e/spawns.log"
+wait_for 5 host_focus_is "$GUEST"
+keys M-m
+wait_for 5 host_focus_is "$SIDEBAR"
+keys Tab
+sleep 0.3
+keys g g
+sleep 0.3
 keys x
 sleep 0.3
 keys y

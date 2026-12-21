@@ -62,6 +62,21 @@ stop)
 respawn)
 	echo "respawned $2"
 	;;
+spawn)
+	# The agent joins what `ls` prints, as the last line of the list.
+	mkdir -p "$out"
+	echo "$*" >>"$out/spawns.log"
+	source_file | grep '"id":' | sed 's/,$//' >"$out/spawn.tmp"
+	grep '"id":"agent-two"' "$out/spawn.tmp" |
+		sed 's/"id":"agent-two"/"id":"agent-three"/; s/5e55a2b0/5e55a2b1/g; s/Second agent/Spawned agent/' >>"$out/spawn.tmp"
+	{
+		echo '{"schema_version":1,"generated_at":"2026-10-01T12:00:06Z","agents":['
+		sed '$!s/$/,/' "$out/spawn.tmp"
+		echo ']}'
+	} >"$agents.tmp"
+	mv "$agents.tmp" "$agents"
+	echo agent-three
+	;;
 attach)
 	case "${2:-}" in
 	agent-*)

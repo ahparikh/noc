@@ -65,7 +65,7 @@ Usage:
   noc team set <name> [agent-id...]
   noc team clear [agent-id...]
   noc team lead <name> [agent-id]
-  noc spawn [--provider claude] [--team name|none] [--name name] [--dir path] <prompt> [-- provider-arguments]
+  noc spawn [--provider claude] [--team name|none] [--name name] [--dir path] [--worktree] (<prompt> | --no-prompt) [-- provider-arguments]
   noc doctor [--json]
   noc setup [--check|--uninstall] [claude|codex]
   noc setup skill [--check|--uninstall] [claude|codex]

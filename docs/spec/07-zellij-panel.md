@@ -706,6 +706,7 @@ Public API fields that are not modelled are silently ignored, e.g.
   |---|---|---|
   | rename in progress | `Rename: {text}▏` (U+258F cursor) | accent |
   | team prompt open (ZK-030) | `team: {text}▏` (U+258F cursor) | accent |
+  | new-agent picker open (ZK-039) | the notice when one is set (info), otherwise `New agent in {team}`, bold; `no-team` for no team | accent |
   | stop awaiting confirmation | `Stop {title}?  y / n` | attention |
   | search being typed | `/ {text}▏` (U+258F cursor) | accent |
   | notice set | the notice text | info |
@@ -756,7 +757,8 @@ Public API fields that are not modelled are silently ignored, e.g.
   1. `● {words}` for the connection, in the dot's connection colour
      (ZR-003).
   2. Each problem, settings first, as `! {problem}` (`warn`), wrapped with
-     continuation lines indented two columns.
+     continuation lines indented two columns. The last is why an agent did
+     not start (ZK-040), which closing the box forgets.
   3. With no newer release recorded: `version v{own version}` (muted). With
      one: `↑ vX.Y.Z is available` (attention, bold), `  this is v{own
      version}` (muted), and `set the new version in the plugin URL`
@@ -806,7 +808,7 @@ Public API fields that are not modelled are silently ignored, e.g.
 
 #### ZR-005 Help view
 - **Behavior:** When `show_help` is true the body (ZR-033) MUST be, instead
-  of the list, and with no details block: `In the list` (accent, bold); the 18 entries below
+  of the list, and with no details block: `In the list` (accent, bold); the entries below
   (muted, dim); an empty line; `Anywhere` (accent, bold); then the three
   fixed `Anywhere` entries (muted, dim). Help is shown regardless of whether
   there are agents.
@@ -828,6 +830,7 @@ Public API fields that are not modelled are silently ignored, e.g.
   d           details window
   n           rename agent
   t / T       join / leave a team
+  a           new agent in the team
   x / r       stop / respawn (ask y/n)
   R           refresh
   /           search (also older:14d)
@@ -1294,6 +1297,7 @@ afterwards are specified in [08-zellij-host.md](08-zellij-host.md).
 |---|---|---|
 | any key | rename in progress | rename editing (ZK-020..ZK-023) |
 | any key | team prompt open | team prompt editing (ZK-030..ZK-032) |
+| any key | new-agent picker open | the picker (ZK-039) |
 | `Ctrl-d` | — | down half a page (ZK-006) |
 | `Ctrl-u` | — | up half a page (ZK-006) |
 | other `Ctrl-…`, any `Alt`/`Super`/multi-modifier key | — | ignored, no redraw |
@@ -1330,6 +1334,7 @@ afterwards are specified in [08-zellij-host.md](08-zellij-host.md).
 | `n` | agent row | start inline rename (ZK-020) |
 | `t` | agent row | open the team prompt (ZK-030) |
 | `T` | agent row in a team | take the agent out of its team (ZK-033) |
+| `a` | agent row, team heading or its Quiet row | pick a repository and start an agent in that team (ZK-039) |
 | `q`, `Right`, anything else | — | no effect except cancelling a pending `g`; redraw |
 
 ### 4.2 Dispatch rules
@@ -1545,6 +1550,7 @@ afterwards are specified in [08-zellij-host.md](08-zellij-host.md).
   | `h`, `Left` | give the keys back to Agents |
   | `Esc` | give the keys back to Agents, unless the status box or help is open or a search is in effect, which `Esc` closes first (ZK-007) |
   | `p`, `s`, `w`, `d`, `n`, `r`, `t`, `T`, `Space` | the notice `that key is for an agent; Tab goes back to them`; nothing else |
+  | `a` | start an agent in the selected session's team (ZK-039) |
   | any other key | as in the Agents section: `v`, `/`, `?`, `D`, `i`, `R`, `u`, `Ctrl-d`/`Ctrl-u` and the rest |
 
   While the end confirmation is pending, `y` with no modifiers MUST raise
@@ -1767,6 +1773,64 @@ afterwards are specified in [08-zellij-host.md](08-zellij-host.md).
 - **Source:** `zellij/src/panel.rs` (request_leave_team, run_intent, team_clear_argv, team_result_notice, on_team_result)
 - **Decision:** D-071
 - **Verified by:** `zellij/src/panel.rs` capital_t_leaves_the_team_and_both_keys_need_an_agent, team_results_are_said_in_plain_words; running the command and the poll `UNTESTED`
+
+#### ZK-039 `a`: the new-agent picker
+- **Behavior:** `a` MUST open a picker for one team: while the Teams section
+  has the keys (ZK-035), the selected session's; otherwise the selected
+  agent's, or the team of the selected heading or Quiet row, in both
+  groupings. No team is a team here. With no agents at all it is no team;
+  with any other row selected, or an empty search, nothing opens and the
+  notice is `select a team or an agent first`. It closes help and the status
+  box.
+
+  The picker lists places to work, from the last snapshot of the whole list
+  (so a search does not narrow them), one row for each distinct path:
+  - an agent whose `common_git_dir` ends in `/.git` gives that repository's
+    main checkout, so a linked worktree is never offered;
+  - an agent in a linked worktree of any other repository gives nothing;
+  - any other agent gives its checkout root, or its folder.
+
+  Those the team's agents gave come first, with `{n} agent(s)`, then the
+  others. Each part is ordered by the latest activity of the agents that put
+  the path there: the team's own in the first part. The last row is `other
+  path…`. The picker takes the place of the list and of the sections under
+  it. Below the rows it shows the selected path, `in a new worktree`, `in
+  the main checkout` or, for a folder in no repository, `in this folder`,
+  and the keys. The rows scroll to keep the selected one in view.
+
+  The picker takes every key:
+
+  | Key | Effect |
+  |---|---|
+  | `j`, `Down` / `k`, `Up` | the next / previous row |
+  | `m` | the main checkout in place of a new worktree, or back |
+  | `Enter` | start there (ZK-040); on `other path…`, type one, beginning with `~/` |
+  | `Esc` | close it, notice `new agent cancelled` |
+
+  While a path is typed, characters without `Ctrl` or `Alt` are appended,
+  `Backspace` and `Ctrl-u` delete, `Esc` goes back to the rows, and `Enter`
+  starts there. A path that does not start with `/` or `~/` (and is not
+  `~`) gives the notice `a path starts with / or ~/` and stays open.
+- **Source:** `zellij/src/spawn.rs` (places, choices, begin_new_agent, handle_key); `zellij/src/view.rs` (new_agent_lines, status_line)
+- **Decision:** D-097
+- **Verified by:** `zellij/src/spawn.rs` the_picker_lists_the_teams_repositories_first_and_never_a_worktree, a_works_on_a_heading_an_agent_and_a_row_of_the_teams_section, enter_starts_in_a_new_worktree_and_m_in_the_main_checkout, another_path_is_typed_and_must_be_absolute, a_search_does_not_narrow_the_repositories_and_ends_with_the_start, an_empty_list_starts_an_agent_in_no_team_and_a_section_row_asks_for_one; `zellij/src/view.rs` the_new_agent_picker_takes_the_lists_place
+
+#### ZK-040 Starting the agent
+- **Behavior:** Starting MUST close the picker, end a search in effect, set
+  the notice `starting an agent in {team}…` and run `<noc_bin> spawn
+  --no-prompt --team <team, or none> --dir <path> [--worktree]` with context
+  `zellij-noc=spawn-agent`, `zellij-noc-title=<team>`; `--worktree` is left
+  out for the main checkout. On exit 0 with an id on stdout the notice is
+  `started an agent in {team}`, and from the first snapshot that holds the
+  agent the panel MUST give the Agents section the keys, select the agent
+  and do what `Enter` does for it ([08-zellij-host.md](08-zellij-host.md)
+  ZT-006), which shows the team's session. Otherwise the notice is `could
+  not start it; i says why` and the compacted stderr is a problem in the
+  status box (ZR-034) until that is closed or `a` is pressed again. Either
+  way the registry is read at once.
+- **Source:** `zellij/src/spawn.rs` (start, spawn_argv, spawn_agent, on_spawn_result, open_spawned)
+- **Decision:** D-097
+- **Verified by:** `zellij/src/spawn.rs` enter_starts_in_a_new_worktree_and_m_in_the_main_checkout (the command); `zellij/e2e/nested.sh` "a on a team's row starts an agent that opens in the team's session"; a failed start UNTESTED
 
 #### ZK-034 `o`: show a team's session
 - **Behavior:** `o` MUST raise the TeamSession intent, whatever is selected. What

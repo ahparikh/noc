@@ -128,7 +128,7 @@ Remote attach assumes background agents, which is what `noc spawn`
   knows what is unpushed; `noc` never touches Git.
 - **More of spawn, then interrupt and archive.** `noc spawn` starts a
   background Claude agent today. Still to come: Codex, a host, an issue
-  reference, an isolation preference, quotas, idempotency and cancellation.
+  reference, quotas, idempotency and cancellation.
   Spawning never becomes the only way to start a session.
 - **A Zellij view of a team.** Teams, their leads, the sidebar's team
   grouping and a session per team are built. What is left is the

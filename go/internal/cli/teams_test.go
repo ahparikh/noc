@@ -355,7 +355,7 @@ echo "Started background session job$n. Attach with: claude attach job$n"
 		t.Fatalf("missing dir = %d %q", code, stderr)
 	}
 	for _, args := range [][]string{
-		{"spawn"}, {"spawn", "--team", "auth"}, {"spawn", "--", "--model", "opus"},
+		{"spawn"}, {"spawn", "--worktree"}, {"spawn", "--no-prompt", "x"}, {"spawn", "--team", "auth"}, {"spawn", "--", "--model", "opus"},
 		{"spawn", "--team", "a b", "x"}, {"spawn", "--provider", "other", "x"},
 	} {
 		if code, _, stderr := runCLI(t, args...); code != 2 || stderr == "" {
@@ -364,6 +364,63 @@ echo "Started background session job$n. Attach with: claude attach job$n"
 	}
 	if after := len(listAgents(t, "--all").Agents); after != before {
 		t.Fatalf("a refused spawn left a row: %d -> %d", before, after)
+	}
+}
+
+func TestSpawnInANewWorktreeWithNoPrompt(t *testing.T) {
+	home := isolate(t)
+	outsideAnAgent(t)
+	startServer(t)
+	repo, plain := filepath.Join(home, "repo"), filepath.Join(home, "plain")
+	made := filepath.Join(repo, ".claude", "worktrees", "made")
+	for _, dir := range []string{filepath.Join(repo, ".git"), filepath.Join(repo, "sub"), made, plain} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The fake runs a --worktree session in the worktree, as Claude does.
+	log, roster := filepath.Join(home, "log"), filepath.Join(home, "roster")
+	fake := filepath.Join(home, "fake-claude")
+	script := `#!/bin/sh
+[ "$1" = agents ] && { cat ` + roster + `; exit 0; }
+n=$(($(cat ` + log + ` 2>/dev/null | wc -l) + 1))
+cwd=$(pwd -P)
+[ "$2" = --worktree ] && cwd=` + made + `
+echo "$(pwd -P) :: $*" >> ` + log + `
+echo '[{"id":"job'$n'","sessionId":"s'$n'","kind":"background","cwd":"'$cwd'"}]' > ` + roster + `
+echo "started job$n"
+`
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NOC_CLAUDE_BIN", fake)
+	t.Setenv("HOME", home)
+	resolve := func(path string) string { resolved, _ := filepath.EvalSymlinks(path); return resolved }
+
+	for _, c := range []struct {
+		dir, ranIn, arguments, workspace string
+		flags                            []string
+	}{
+		{filepath.Join(repo, "sub"), filepath.Join(repo, "sub"), "--bg --worktree --permission-mode auto", made, []string{"--worktree"}},
+		{"~/repo", repo, "--bg --permission-mode auto", repo, nil},
+		// No repository to make a worktree of.
+		{plain, plain, "--bg --permission-mode auto", plain, []string{"--worktree"}},
+	} {
+		_ = os.Remove(roster)
+		args := append([]string{"spawn", "--no-prompt", "--team", "auth", "--dir", c.dir}, c.flags...)
+		code, stdout, stderr := runCLI(t, args...)
+		if code != 0 {
+			t.Fatalf("%v = %d %q", args, code, stderr)
+		}
+		agent := showAgent(t, strings.TrimSpace(stdout))
+		if agent.Team != "auth" || agent.InitialRequest != nil || agent.Workspace == nil || !sameDirectory(agent.Workspace.Path, resolve(c.workspace)) {
+			t.Fatalf("%v: %+v %+v", args, agent, agent.Workspace)
+		}
+		data, _ := os.ReadFile(log)
+		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+		if got, want := lines[len(lines)-1], resolve(c.ranIn)+" :: "+c.arguments; got != want {
+			t.Fatalf("claude ran as\n%s\nwant\n%s", got, want)
+		}
 	}
 }
 

@@ -1582,5 +1582,6 @@ mistyped `noc spawn` would otherwise start an agent.
 **Consequence:** ended agents still offer their repository, which is what a
 team that rested needs, and also keeps a place nobody wants until its
 agents are forgotten. A team with no agents offers only the others' places.
-Claude leaves the worktree when the session is removed; deleting it is the
-user's or the agent's.
+`claude rm` says it deletes the worktree when that is safe, but Claude
+2.1.353 left it every time this was tried, so worktrees add up until the
+user or the agent deletes them.

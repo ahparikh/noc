@@ -27,6 +27,7 @@ type ClaudeSession struct {
 	SessionID string `json:"sessionId"`
 	Kind      string `json:"kind"`
 	State     string `json:"state"`
+	CWD       string `json:"cwd"`
 	PID       *int   `json:"pid"`
 }
 

@@ -160,6 +160,7 @@ fails instead, its message goes with the pane; open the agent again with
 | `n` | Rename the agent |
 | `t` | Put the agent in a team: type a name (`Tab` completes to an existing team), `Enter` joins it, making the team if it is new |
 | `T` | Take the agent out of its team |
+| `a` | Start a new Claude agent in the team selected in **Agents** (its heading or any of its agents) or in **Teams** (below) |
 
 When `t` or `T` moves an agent to another team, a pane the sidebar opened
 for it moves too: it is opened in the new team's session (which comes on
@@ -194,6 +195,17 @@ heading folds the team; a folded heading says what in it needs you
 folder, team and provider are in the details (`D`), and its request and
 latest message in the details window (`d`). A search shows
 a flat list in either grouping.
+
+`a` asks where the new agent should work: the repositories this team's
+agents are in, the last used first, then those of your other agents, then
+`other path…`, where you type one. `Enter` starts it as a background session
+in the team and opens it in the team's session, waiting for your first
+prompt. It gets a new worktree of the repository, so it never shares files
+with another agent; press `m` first to start in the main checkout instead. A
+folder in no repository is used as it is. The list comes from where agents
+have worked, ended ones too: a team stores nothing of its own. Claude
+refuses a folder you have not trusted yet: run `claude` there once. When a
+start fails, `i` says why. This needs a `noc` from the same release or later.
 
 Each team has an inner session of its own, named `noc--<team>`; the
 agents in no team share the inner session `noc`. The guest pane shows one
@@ -246,7 +258,7 @@ sidebar opened.
 Everything is in the `plugin` block of `layouts/noc-host.kdl`:
 
 ```kdl
-plugin location="https://github.com/ahparikh/noc/releases/download/v0.5.2/zellij-noc.wasm" {
+plugin location="https://github.com/ahparikh/noc/releases/download/v0.6.0/zellij-noc.wasm" {
     noc_bin "noc"
     guest_session "noc"
     icons "unicode"

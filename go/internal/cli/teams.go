@@ -34,7 +34,7 @@ const (
        noc team lead <name> [<agent-id>]
 
 With no agent ID, the command acts on the agent it is run inside.`
-	spawnUsage = "usage: noc spawn [--provider claude] [--team name|none] [--name name] [--dir path] <prompt> [-- <provider arguments>]"
+	spawnUsage = "usage: noc spawn [--provider claude] [--team name|none] [--name name] [--dir path] [--worktree] (<prompt> | --no-prompt) [-- <provider arguments>]"
 )
 
 // spawnRosterWait is how long noc looks for a session Claude just started; a
@@ -349,13 +349,47 @@ func splitProviderArguments(args []string) (own, passed []string) {
 // claudeSpawnArguments is the command that starts a background Claude
 // session. The caller's own arguments come last so that they override the
 // permission mode set here.
-func claudeSpawnArguments(name, prompt string, passed []string) []string {
-	arguments := []string{"--bg", "--permission-mode", "auto"}
+func claudeSpawnArguments(name, prompt string, worktree bool, passed []string) []string {
+	arguments := []string{"--bg"}
+	if worktree {
+		// Claude takes a word after --worktree as the worktree's name, so an
+		// option has to follow it, never the prompt.
+		arguments = append(arguments, "--worktree")
+	}
+	arguments = append(arguments, "--permission-mode", "auto")
 	if name != "" {
 		arguments = append(arguments, "--name", name)
 	}
-	arguments = append(arguments, prompt)
+	if prompt != "" {
+		arguments = append(arguments, prompt)
+	}
 	return append(arguments, passed...)
+}
+
+// inGitRepository reports whether directory is in a Git checkout.
+func inGitRepository(directory string) bool {
+	for {
+		if _, err := os.Stat(filepath.Join(directory, ".git")); err == nil {
+			return true
+		}
+		parent := filepath.Dir(directory)
+		if parent == directory {
+			return false
+		}
+		directory = parent
+	}
+}
+
+// expandHome replaces a leading "~", for callers that run noc without a shell.
+func expandHome(path string) (string, error) {
+	if path != "~" && !strings.HasPrefix(path, "~/") {
+		return path, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, path[1:]), nil
 }
 
 // startedClaudeSession finds, in Claude's roster, the background session
@@ -406,12 +440,14 @@ func runSpawn(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	team := fs.String("team", "", "team to join, or none; the default is the calling agent's team")
 	name := fs.String("name", "", "a name for the agent")
 	dir := fs.String("dir", "", "directory to start in; the default is the current one")
+	worktree := fs.Bool("worktree", false, "start in a new worktree of the directory's repository; outside a repository, in the directory")
+	noPrompt := fs.Bool("no-prompt", false, "start a session that waits for its first prompt")
 	socket := fs.String("socket", paths.SocketPath, "server socket")
 	if code, stop := parseFlags(fs, own); stop {
 		return code
 	}
 	prompt := strings.TrimSpace(strings.Join(fs.Args(), " "))
-	if prompt == "" {
+	if (prompt == "") != *noPrompt {
 		fmt.Fprintln(stderr, spawnUsage)
 		return 2
 	}
@@ -429,7 +465,10 @@ func runSpawn(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return 2
 	}
 
-	directory := *dir
+	directory, err := expandHome(*dir)
+	if err != nil {
+		return printError(stderr, fmt.Errorf("resolve directory: %w", err))
+	}
 	if directory == "" {
 		if directory, err = os.Getwd(); err != nil {
 			return printError(stderr, fmt.Errorf("find the current directory: %w", err))
@@ -472,7 +511,7 @@ func runSpawn(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 
 	startCtx, cancelStart := context.WithTimeout(ctx, spawnStartTimeout)
 	defer cancelStart()
-	start := exec.CommandContext(startCtx, program, claudeSpawnArguments(strings.TrimSpace(*name), prompt, passed)...)
+	start := exec.CommandContext(startCtx, program, claudeSpawnArguments(strings.TrimSpace(*name), prompt, *worktree && inGitRepository(directory), passed)...)
 	start.Dir = directory
 	start.Env = provider.PlacelessEnvironment(os.Environ())
 	output, err := start.CombinedOutput()
@@ -486,6 +525,10 @@ func runSpawn(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return printError(stderr, fmt.Errorf("Claude started a session, but noc could not identify it, so it has no team or parent: %w", err))
 	}
 
+	if cwd := strings.TrimSpace(session.CWD); cwd != "" {
+		// Claude made the worktree, so only Claude knows where it is.
+		directory = cwd
+	}
 	registerCtx, cancelRegister := context.WithTimeout(ctx, requestTimeout)
 	defer cancelRegister()
 	agent, err := client.RegisterSpawn(registerCtx, apiv1.AgentSpawn{

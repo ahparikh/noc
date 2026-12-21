@@ -13,6 +13,7 @@ mod guest;
 mod model;
 mod panel;
 mod panes;
+mod spawn;
 mod update;
 mod view;
 
@@ -124,6 +125,8 @@ pub struct State {
     pub registry_watch_retry: f64,
     /// The registry changed while a read was in flight.
     pub registry_changed: bool,
+    /// Agents started from here that no snapshot has shown yet.
+    pub spawned: Vec<String>,
     // roles
     pub guest: GuestState,
     pub relay: RelayState,
@@ -162,6 +165,7 @@ impl Default for State {
             registry_watching: false,
             registry_watch_retry: 0.0,
             registry_changed: false,
+            spawned: Vec::new(),
             guest: GuestState::default(),
             relay: RelayState::default(),
             details: DetailsState::default(),
@@ -369,6 +373,7 @@ impl State {
             CTX_RENAME => self.on_rename_result(exit, stderr, context),
             CTX_TEAM_JOIN => self.on_team_result(true, exit, stderr, context),
             CTX_TEAM_LEAVE => self.on_team_result(false, exit, stderr, context),
+            spawn::CTX_SPAWN => self.on_spawn_result(exit, stdout, stderr, context),
             panel::CTX_REGISTRY_WATCH => self.on_registry_watch_ended(),
             guest::CTX_WATCH => self.on_guest_watch(exit),
             guest::CTX_OPEN => self.on_guest_open(exit, stdout, stderr, context),
@@ -484,6 +489,7 @@ impl State {
                 Ok(snapshot) => {
                     self.app.apply_snapshot(snapshot, Transport::Pipe);
                     self.join_session_teams();
+                    self.open_spawned();
                 }
                 Err(e) => self
                     .app

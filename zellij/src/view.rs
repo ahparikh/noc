@@ -519,6 +519,7 @@ fn problems(app: &ZellijNoc) -> Vec<&String> {
     app.config_problem
         .iter()
         .chain(app.guest_problem.iter())
+        .chain(app.spawn_problem.iter())
         .collect()
 }
 
@@ -548,6 +549,16 @@ fn status_line(app: &ZellijNoc, theme: &Theme, cols: usize, marked: bool) -> Lin
             &format!("team: {}\u{258f}", team.text),
             Style::fg(theme.accent),
         );
+    }
+    if let Some(picker) = &app.new_agent {
+        // What is wrong with a typed path is said over the title.
+        return match &app.notice {
+            Some(notice) => Line::plain(notice, Style::fg(theme.info)),
+            None => Line::plain(
+                &format!("New agent in {}", crate::spawn::label(&picker.team)),
+                Style::fg(theme.accent).bold(),
+            ),
+        };
     }
     if let Some(stop) = &app.pending_stop {
         return Line::plain(
@@ -738,6 +749,7 @@ fn help_lines(theme: &Theme) -> Vec<Line> {
         "d           details window",
         "n           rename agent",
         "t / T       join / leave a team",
+        "a           new agent in the team",
         "x / r       stop / respawn (ask y/n)",
         "R           refresh",
         "/           search (also older:14d)",
@@ -757,6 +769,93 @@ fn help_lines(theme: &Theme) -> Vec<Line> {
     ] {
         lines.push(Line::plain(entry, muted));
     }
+    lines
+}
+
+/// The picker for a new agent's repository, in place of the list: a row for
+/// each, the last for another path, then where the selected one is and how
+/// the agent starts there. The rows scroll; what is under them stays.
+fn new_agent_lines(
+    picker: &crate::spawn::NewAgent,
+    theme: &Theme,
+    rows: usize,
+    cols: usize,
+) -> Vec<Line> {
+    let muted = theme.muted_style();
+    let mut below = vec![Line::empty()];
+    if let Some(text) = &picker.typing {
+        // The end of a long path is the part being typed.
+        let room = cols.saturating_sub(7);
+        let skip = text.chars().count().saturating_sub(room);
+        let shown: String = text.chars().skip(skip).collect();
+        below.push(Line::plain(
+            &format!("path: {shown}\u{258f}"),
+            Style::fg(theme.accent),
+        ));
+    } else if let Some(choice) = picker.selected() {
+        for part in wrap(&choice.path, cols) {
+            below.push(Line::plain(&part, muted));
+        }
+    }
+    let git = picker.selected().is_none_or(|choice| choice.git);
+    below.push(Line::plain(
+        match (git, picker.checkout) {
+            (false, _) => "in this folder",
+            (true, false) => "in a new worktree",
+            (true, true) => "in the main checkout",
+        },
+        Style::fg(theme.text),
+    ));
+    below.push(Line::empty());
+    let keys: &[&str] = match (&picker.typing, git, picker.checkout) {
+        (Some(_), ..) => &["Enter  start", "Esc    back"],
+        (None, false, _) => &["Enter  start", "Esc    cancel"],
+        (None, true, false) => &[
+            "Enter  start",
+            "m      use the main checkout",
+            "Esc    cancel",
+        ],
+        (None, true, true) => &["Enter  start", "m      use a new worktree", "Esc    cancel"],
+    };
+    below.extend(keys.iter().map(|entry| Line::plain(entry, muted)));
+
+    let room = rows.saturating_sub(below.len()).max(1);
+    let total = picker.choices.len() + 1;
+    let start = picker
+        .index
+        .saturating_sub(room / 2)
+        .min(total.saturating_sub(room));
+    let width = picker
+        .choices
+        .iter()
+        .map(|choice| choice.name.width())
+        .max()
+        .unwrap_or(0)
+        .min(cols.saturating_sub(12));
+    let mut lines: Vec<Line> = (start..total.min(start + room))
+        .map(|index| {
+            let (name, tail) = match picker.choices.get(index) {
+                Some(choice) => (
+                    pad(&truncate(&choice.name, width), width),
+                    match choice.agents {
+                        0 => String::new(),
+                        n => format!("  {n} agent{}", plural(n)),
+                    },
+                ),
+                None => ("other path\u{2026}".to_string(), String::new()),
+            };
+            if index == picker.index {
+                let style = Style::selected(theme);
+                Line::plain(&format!(" {name}"), style.bold())
+                    .with(&tail, style)
+                    .filled(Style::fill(theme))
+            } else {
+                Line::plain(&format!(" {name}"), Style::fg(theme.text)).with(&tail, muted)
+            }
+        })
+        .collect();
+    lines.append(&mut below);
+    lines.truncate(rows);
     lines
 }
 
@@ -1504,7 +1603,9 @@ pub fn render(app: &mut ZellijNoc, theme: &Theme, rows: usize, cols: usize) -> V
     let status = status_line(app, theme, cols, !footer);
     let body_rows = rows - 1 - usize::from(footer);
     let inner_rows = body_rows;
-    let (mut body, mut details) = if app.show_help {
+    let (mut body, mut details) = if let Some(picker) = &app.new_agent {
+        (new_agent_lines(picker, theme, body_rows, cols), Vec::new())
+    } else if app.show_help {
         let mut lines = help_lines(theme);
         lines.extend(version_help_lines(app.update.as_deref(), theme));
         (lines, Vec::new())
@@ -2248,7 +2349,7 @@ mod tests {
     fn renders_keyboard_help_on_request() {
         let mut app = app_with("[]");
         app.toggle_help();
-        let text = plain(&render(&mut app, &Theme::default(), 34, 38));
+        let text = plain(&render(&mut app, &Theme::default(), 35, 38));
         assert_eq!(text[0].trim_end(), "In the list");
         assert_eq!(text[1].trim_end(), "j / k       move selection");
         assert_eq!(text[5].trim_end(), "h           close a section or a team");
@@ -2260,27 +2361,28 @@ mod tests {
         assert_eq!(text[12].trim_end(), "S           close / open teams");
         assert_eq!(text[15].trim_end(), "n           rename agent");
         assert_eq!(text[16].trim_end(), "t / T       join / leave a team");
-        assert_eq!(text[17].trim_end(), "x / r       stop / respawn (ask y/n)");
-        assert_eq!(text[18].trim_end(), "R           refresh");
-        assert_eq!(text[19].trim_end(), "/           search (also older:14d)");
-        assert_eq!(text[20].trim_end(), "u           check for a new release");
-        assert_eq!(text[21].trim_end(), "i           status and version");
-        assert_eq!(text[22].trim_end(), "? / Esc     close help");
-        assert_eq!(text[23], " ".repeat(38));
-        assert_eq!(text[24].trim_end(), "Anywhere");
-        assert_eq!(text[25].trim_end(), "Alt-m       jump to list and back");
-        assert_eq!(text[26].trim_end(), "Alt-o       hide / show this panel");
-        assert_eq!(text[27].trim_end(), "Alt-[ / ]   previous / next team");
-        assert_eq!(text[28].trim_end(), "Alt-d       detach both sessions");
-        assert_eq!(text[29], " ".repeat(38));
+        assert_eq!(text[17].trim_end(), "a           new agent in the team");
+        assert_eq!(text[18].trim_end(), "x / r       stop / respawn (ask y/n)");
+        assert_eq!(text[19].trim_end(), "R           refresh");
+        assert_eq!(text[20].trim_end(), "/           search (also older:14d)");
+        assert_eq!(text[21].trim_end(), "u           check for a new release");
+        assert_eq!(text[22].trim_end(), "i           status and version");
+        assert_eq!(text[23].trim_end(), "? / Esc     close help");
+        assert_eq!(text[24], " ".repeat(38));
+        assert_eq!(text[25].trim_end(), "Anywhere");
+        assert_eq!(text[26].trim_end(), "Alt-m       jump to list and back");
+        assert_eq!(text[27].trim_end(), "Alt-o       hide / show this panel");
+        assert_eq!(text[28].trim_end(), "Alt-[ / ]   previous / next team");
+        assert_eq!(text[29].trim_end(), "Alt-d       detach both sessions");
+        assert_eq!(text[30], " ".repeat(38));
         assert_eq!(
-            text[30].trim_end(),
+            text[31].trim_end(),
             format!("version     v{}", crate::update::CURRENT)
         );
         // The status line last, above the footer.
         assert_eq!(header(&text), "0 agents");
-        assert_eq!(status_at(&text), 32);
-        assert_eq!(keys_of(&text[33]), FOOTER);
+        assert_eq!(status_at(&text), 33);
+        assert_eq!(keys_of(&text[34]), FOOTER);
     }
 
     #[test]
@@ -2354,6 +2456,64 @@ mod tests {
         app.set_notice("stop cancelled");
         let text = plain(&render(&mut app, &Theme::default(), 30, 38));
         assert_eq!(status(&text), "stop cancelled");
+    }
+
+    #[test]
+    fn the_new_agent_picker_takes_the_lists_place() {
+        let mut app = app_with(DEMO);
+        app.begin_new_agent();
+        let picker = app.new_agent.as_mut().unwrap();
+        picker.team = "auth".into();
+        picker.choices = [("api", 2, true), ("notes", 0, false)]
+            .map(|(name, agents, git)| crate::spawn::Choice {
+                name: name.into(),
+                path: format!("/code/{name}"),
+                git,
+                agents,
+            })
+            .to_vec();
+        let draw = |app: &mut ZellijNoc| -> Vec<String> {
+            plain(&render(app, &Theme::default(), 14, 38))
+                .iter()
+                .map(|l| l.trim_end().to_string())
+                .collect()
+        };
+        let text = draw(&mut app);
+        assert_eq!(status(&text), "New agent in auth");
+        for want in [
+            " api    2 agents",
+            " notes",
+            " other path\u{2026}",
+            "/code/api",
+            "in a new worktree",
+            "m      use the main checkout",
+        ] {
+            assert!(text.iter().any(|l| l == want), "{want:?} in {text:#?}");
+        }
+        let picker = app.new_agent.as_mut().unwrap();
+        picker.index = 1;
+        let text = draw(&mut app);
+        assert!(text.iter().any(|l| l == "in this folder"));
+        assert!(!text.iter().any(|l| l.starts_with("m ")));
+        let picker = app.new_agent.as_mut().unwrap();
+        picker.index = 2;
+        picker.typing = Some(format!("~/{}end", "x".repeat(60)));
+        let text = draw(&mut app);
+        assert!(text
+            .iter()
+            .any(|l| l.starts_with("path: x") && l.ends_with("end\u{258f}")));
+        // A short pane keeps the selected row.
+        for index in 0..3 {
+            let picker = app.new_agent.as_mut().unwrap();
+            picker.typing = None;
+            picker.index = index;
+            let text = plain(&render(&mut app, &Theme::default(), 5, 38));
+            assert_eq!(text.len(), 5);
+            assert!(
+                text[0].starts_with([" api", " notes", " other"][index]),
+                "{text:?}"
+            );
+        }
     }
 
     #[test]
@@ -2527,13 +2687,13 @@ mod tests {
         assert_eq!(text[28], "       0");
         assert_eq!(text[29], "[?]\u{2026} \u{2191} \u{25cf}");
         app.show_help = true;
-        let text = plain(&render(&mut app, &Theme::default(), 35, 38));
+        let text = plain(&render(&mut app, &Theme::default(), 36, 38));
         assert_eq!(
-            text[31].trim_end(),
+            text[32].trim_end(),
             "\u{2191} v0.2.0    newer plugin release;"
         );
-        assert_eq!(text[32].trim_end(), "            set it in the plugin URL");
-        assert_eq!(keys_of(&text[34]), FOOTER);
+        assert_eq!(text[33].trim_end(), "            set it in the plugin URL");
+        assert_eq!(keys_of(&text[35]), FOOTER);
     }
 
     #[test]

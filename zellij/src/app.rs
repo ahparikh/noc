@@ -451,6 +451,12 @@ pub struct ZellijNoc {
     pub pending_respawn: Option<PendingStop>,
     pub pending_rename: Option<PendingRename>,
     pub pending_team: Option<PendingTeam>,
+    /// The picker that starts an agent in a team (`a`).
+    pub new_agent: Option<crate::spawn::NewAgent>,
+    /// Where every agent works, from the last snapshot of the whole list.
+    pub places: Vec<crate::spawn::Place>,
+    /// Why the last agent asked for did not start; told in the status box.
+    pub spawn_problem: Option<String>,
     /// The session the user was asked whether to end.
     pub pending_end: Option<String>,
     /// The running inner sessions: the teams' by team name, then the inner
@@ -526,6 +532,9 @@ impl ZellijNoc {
             pending_respawn: None,
             pending_rename: None,
             pending_team: None,
+            new_agent: None,
+            places: Vec::new(),
+            spawn_problem: None,
             pending_end: None,
             sessions: Vec::new(),
             session_index: 0,
@@ -569,6 +578,9 @@ impl ZellijNoc {
             .collect();
         self.connection = Connection::Connected(source);
         self.flat = self.search_text().is_some();
+        if !self.flat {
+            self.places = crate::spawn::places(&self.agents);
+        }
         if self.notice.is_some() {
             self.notice_age += 1;
             if self.notice_age >= NOTICE_REFRESHES {
@@ -1205,7 +1217,19 @@ impl ZellijNoc {
     }
 
     pub fn toggle_info(&mut self) {
-        self.show_info = !self.show_info;
+        if !self.close_info() {
+            self.show_info = true;
+        }
+    }
+
+    /// Close the status box, and forget the failed start it told of.
+    /// Returns whether it was open.
+    pub fn close_info(&mut self) -> bool {
+        let open = std::mem::take(&mut self.show_info);
+        if open {
+            self.spawn_problem = None;
+        }
+        open
     }
 
     /// A left click on a row of the panel. On the status line it opens or
@@ -1218,7 +1242,7 @@ impl ZellijNoc {
             self.toggle_info();
             (true, self.show_info)
         } else {
-            (std::mem::take(&mut self.show_info), false)
+            (self.close_info(), false)
         }
     }
 

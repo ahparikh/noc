@@ -64,6 +64,12 @@ pub enum Intent {
         agent_id: String,
         team: String,
     },
+    /// Start an agent in the team (empty: in none).
+    Spawn {
+        team: String,
+        dir: String,
+        worktree: bool,
+    },
     /// Take the agent out of the team it is in.
     LeaveTeam {
         agent_id: String,
@@ -359,6 +365,9 @@ pub fn process_key(app: &mut ZellijNoc, key: &KeyWithModifier) -> (bool, Option<
     if app.pending_team.is_some() {
         return (true, handle_team_key(app, key));
     }
+    if app.new_agent.is_some() {
+        return (true, crate::spawn::handle_key(app, key));
+    }
     if app.is_typing_search() {
         return (true, handle_search_key(app, key));
     }
@@ -459,7 +468,7 @@ pub fn process_key(app: &mut ZellijNoc, key: &KeyWithModifier) -> (bool, Option<
         BareKey::Char('i') => app.toggle_info(),
         BareKey::Esc => {
             if app.show_info {
-                app.show_info = false;
+                app.close_info();
             } else if app.show_help {
                 app.close_help();
             } else if app.search.take().is_some() {
@@ -505,6 +514,7 @@ pub fn process_key(app: &mut ZellijNoc, key: &KeyWithModifier) -> (bool, Option<
             }
         }
         BareKey::Char('T') => intent = request_leave_team(app),
+        BareKey::Char('a') => app.begin_new_agent(),
         _ => {}
     }
     (true, intent)
@@ -614,6 +624,11 @@ impl State {
                     context,
                 );
             }
+            Intent::Spawn {
+                team,
+                dir,
+                worktree,
+            } => self.spawn_agent(&team, &dir, worktree),
             Intent::LeaveTeam { agent_id, team } => {
                 let mut context = ctx(CTX_TEAM_LEAVE);
                 context.insert(KEY_AGENT.to_string(), agent_id.clone());
@@ -692,6 +707,7 @@ impl State {
                     Ok(snapshot) => {
                         self.app.apply_snapshot(snapshot, Transport::Poll);
                         self.join_session_teams();
+                        self.open_spawned();
                     }
                     Err(e) => self.app.set_error(e),
                 },

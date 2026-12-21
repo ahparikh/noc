@@ -1183,8 +1183,8 @@ A background session does not inherit the caller's environment, so
 `NOC_AGENT_ID` cannot identify a spawned agent; Claude's own session
 variable can. Auto mode keeps a background agent from stopping at its first
 permission prompt, and it was chosen for that.
-**Consequence:** a spawn has no quota, idempotency key or worktree of its
-own. If the roster does not list the session, `noc spawn` reports it and
+**Consequence:** a spawn has no quota or idempotency key, and a worktree of
+its own only when asked (D-097). If the roster does not list the session, `noc spawn` reports it and
 the session runs without a team or parent.
 
 ### D-006: a shared skill teaches agents how to use `noc`
@@ -1563,3 +1563,25 @@ started by `claude` typed in a pane still gets that pane's variables, so
 noc keeps ignoring what background sessions report (D-050, D-093). The
 names are Zellij's, like those the hook reads; the Go code does nothing
 else with them.
+
+### D-097: a team's repositories are where its agents work
+
+`a` in the sidebar starts an agent in a team. It offers the repositories the
+team's agents are in, then those of all other agents, then a typed path,
+and runs `noc spawn --no-prompt --worktree`. Nothing about a repository is
+stored with a team.
+
+**Why:** a team is a name its agents share (D-071), its agents may work in
+different repositories, and noc already knows each agent's repository. A
+stored list would have to be kept right by hand. The offer is the main
+checkout, never the worktree an agent is in, and the new agent gets a
+worktree of its own, because two agents in one checkout overwrite each
+other (D-039). Claude makes the worktree, so noc still runs no Git command
+(D-004). A spawn with no prompt has to be asked for with `--no-prompt`: a
+mistyped `noc spawn` would otherwise start an agent.
+**Consequence:** ended agents still offer their repository, which is what a
+team that rested needs, and also keeps a place nobody wants until its
+agents are forgotten. A team with no agents offers only the others' places.
+`claude rm` says it deletes the worktree when that is safe, but Claude
+2.1.353 left it every time this was tried, so worktrees add up until the
+user or the agent deletes them.

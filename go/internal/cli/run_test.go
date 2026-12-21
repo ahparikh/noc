@@ -705,7 +705,7 @@ func TestAttachClaudeDecisionTable(t *testing.T) {
 
 	fake := filepath.Join(dir, "fake-claude")
 	script := `#!/bin/sh
-echo "$PWD :: NOC_AGENT_ID=$NOC_AGENT_ID :: $*" >> "$FAKE_LOG"
+echo "$PWD :: NOC_AGENT_ID=$NOC_AGENT_ID ZELLIJ=$ZELLIJ_SESSION_NAME :: $*" >> "$FAKE_LOG"
 case "$1" in
   agents) [ -n "$FAKE_ROSTER_FAIL" ] && exit 1; cat "$FAKE_ROSTER" ;;
   --bg) cp "$FAKE_ROSTER_AFTER" "$FAKE_ROSTER"; echo restored ;;
@@ -724,6 +724,9 @@ esac
 	t.Setenv("FAKE_LOG", logPath)
 	t.Setenv("FAKE_ROSTER", roster)
 	t.Setenv("FAKE_ROSTER_AFTER", after)
+	// Run from a pane of noc--web, inside another agent.
+	t.Setenv("ZELLIJ_SESSION_NAME", "noc--web")
+	t.Setenv("NOC_AGENT_ID", "another")
 	t.Setenv("FAKE_ROSTER_FAIL", "")
 	t.Setenv("FAKE_ATTACH_EXIT", "")
 	setRoster := func(path, body string) {
@@ -751,7 +754,7 @@ esac
 	if code, _, _ := runCLI(t, "attach", "--force", id); code != 0 {
 		t.Fatalf("row 11 = %d", code)
 	}
-	if got := readLog(); !strings.Contains(got, "--resume "+sid) {
+	if got := readLog(); !strings.Contains(got, "NOC_AGENT_ID="+id+" ZELLIJ=noc--web :: --resume "+sid) {
 		t.Fatalf("row 11 log = %q", got)
 	}
 	t.Setenv("FAKE_ROSTER_FAIL", "")
@@ -770,7 +773,7 @@ esac
 	if code != 0 || stdout != "attached ab12cd34\n" {
 		t.Fatalf("row 7 = %d %q", code, stdout)
 	}
-	if got := readLog(); !strings.Contains(got, resolvedWork+" :: NOC_AGENT_ID="+id+" :: attach ab12cd34") {
+	if got := readLog(); !strings.Contains(got, resolvedWork+" :: NOC_AGENT_ID= ZELLIJ= :: attach ab12cd34") {
 		t.Fatalf("row 7 log = %q", got)
 	}
 
@@ -783,7 +786,7 @@ esac
 		t.Fatalf("row 8 = %d %q", code, stdout)
 	}
 	log := readLog()
-	if !strings.Contains(log, "--bg --resume "+sid) || !strings.Contains(log, "attach ef56ab78") || strings.Index(log, "--bg") > strings.Index(log, "attach ef56") {
+	if !strings.Contains(log, "--bg --resume "+sid) || !strings.Contains(log, "attach ef56ab78") || strings.Contains(log, "another") || strings.Contains(log, "noc--web") || strings.Index(log, "--bg") > strings.Index(log, "attach ef56") {
 		t.Fatalf("row 8 log = %q", log)
 	}
 

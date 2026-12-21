@@ -119,7 +119,8 @@ Zellij reports: the pair starts, the sidebar lists agents, `Alt m` moves the
 keyboard both ways, the inner theme follows it, `Enter` opens an agent in a
 new inner tab and focuses it the second time, the details window opens and
 closes, `Alt o` hides and shows the sidebar, `Alt d` detaches and starting
-again attaches, and ending the inner session ends the host.
+again attaches, and the host outlives the inner session while a team's
+session runs and ends with the last one.
 
 It needs the plugin's permissions already granted for the build path (run
 `make dev` once first) and stops with a message if they are not. On a
@@ -212,7 +213,7 @@ Steps:
      were installed by v0.1.4 or earlier (`noc doctor` says so);
    - plugin: change the version in the plugin URL in your `noc-host.kdl`
      and `noc-inner.kdl`, then
-     end the pair (`zellij kill-session noc`) and start it again. Zellij asks for the plugin's permissions again
+     end the pair ([how](ZELLIJ.md#start-and-stop)) and start it again. Zellij asks for the plugin's permissions again
      because the location changed.
 
 `make dist VERSION=vX.Y.Z` builds the same artifacts locally into `dist/`.

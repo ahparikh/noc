@@ -11,15 +11,15 @@
 // default layout with noc's tab bar in place of Zellij's; change it freely.
 // noc's bar starts with the team whose session you are looking at ("no-team"
 // for the agents in no team), then the tabs as Zellij draws them, and ends
-// with two buttons that open a pane in the directory a new terminal pane
-// would get: "+" a shell, and the robot `agent_command`, in a pane that
-// closes when the agent exits. An agent started in a team's session joins
+// with two buttons that open a new tab in the focused pane's directory:
+// "+" a shell, and the robot `agent_command`, in a tab that closes when
+// the agent exits. An agent started in a team's session joins
 // that team. The plugin location must be the one
 // loaded in layouts/noc-host.kdl. For Zellij's own bar, put back
 // `plugin location="tab-bar"`.
 layout {
     pane size=1 borderless=true {
-        plugin location="https://github.com/ahparikh/noc/releases/download/v0.5.1/zellij-noc.wasm" {
+        plugin location="https://github.com/ahparikh/noc/releases/download/v0.5.2/zellij-noc.wasm" {
             role "bar"
             // The command the robot button runs, split on spaces.
             // agent_command "claude"
@@ -33,8 +33,8 @@ layout {
 
 // Options for the inner session only. Anything that config.kdl accepts can go
 // here, and it overrides config.kdl for this one session. They are read when
-// the session is created: to apply a change, end the pair (`zellij kill-session noc`) and
-// start it again.
+// the session is created: to apply a change, end the pair
+// (`zellij kill-session noc-host`) and start it again.
 
 // Do not set `default_mode "locked"` here to start locked: Zellij then types
 // nothing into a pane while the session is unlocked. `inner_mode` in
@@ -56,10 +56,10 @@ attention {
 keybinds {
     shared {
         bind "Ctrl Alt Shift F11" {
-            MessagePlugin "https://github.com/ahparikh/noc/releases/download/v0.5.1/zellij-noc.wasm" { floating true; role "relay"; name "zellij-noc.relay"; payload "theme noc-blue-away"; };
+            MessagePlugin "https://github.com/ahparikh/noc/releases/download/v0.5.2/zellij-noc.wasm" { floating true; role "relay"; name "zellij-noc.relay"; payload "theme noc-blue-away"; };
         }
         bind "Ctrl Alt Shift F12" {
-            MessagePlugin "https://github.com/ahparikh/noc/releases/download/v0.5.1/zellij-noc.wasm" { floating true; role "relay"; name "zellij-noc.relay"; payload "theme noc-blue"; };
+            MessagePlugin "https://github.com/ahparikh/noc/releases/download/v0.5.2/zellij-noc.wasm" { floating true; role "relay"; name "zellij-noc.relay"; payload "theme noc-blue"; };
         }
     }
 }

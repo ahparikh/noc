@@ -122,7 +122,7 @@ also how you upgrade later (below). From a checkout the same script is
 The settings live in the `plugin` block of `noc-host.kdl`:
 
 ```kdl
-plugin location="https://github.com/ahparikh/noc/releases/download/v0.5.1/zellij-noc.wasm" {
+plugin location="https://github.com/ahparikh/noc/releases/download/v0.5.2/zellij-noc.wasm" {
     noc_bin "noc"
     guest_session "noc"
     icons "unicode"
@@ -160,7 +160,7 @@ plugin: press `Alt m` to move to it and answer `y`.
 In the sidebar: `j`/`k` move, `Enter` opens the agent in a tab of your
 session, `/` searches, `n` renames, `x` stops, `r` respawns, `u` checks for a newer
 release, `?` lists every key. To end
-both sessions, quit your session or run `zellij kill-session noc`.
+everything, run `zellij kill-session noc-host`.
 
 ### Upgrade the plugin
 
@@ -173,7 +173,7 @@ To upgrade, run the setup script again and restart the pair:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ahparikh/noc/main/zellij/install-config.sh | bash
-zellij kill-session noc
+zellij kill-session noc-host
 ```
 
 It installs the latest release's layouts, which load the latest plugin, and

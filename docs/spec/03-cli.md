@@ -408,7 +408,7 @@ and filters by team, and starts new agents that join one.
 #### CLI-043 The calling agent
 - **Behavior:** `team` with no agent ID, and `spawn` when it records a parent, MUST work out which agent the command is running inside, taking the first of these that applies:
   1. **The Claude session.** When `CLAUDE_CODE_SESSION_ID` is set (non-blank after trimming), the agent whose provider is `claude` and whose `native_session_id` equals it, among every agent the server retains. Claude sets this variable in the commands a session runs, so it names the session nearest to the command.
-  2. **`NOC_AGENT_ID`** (trimmed), when set. `noc attach` sets it for the provider it starts (ATT-012). It is used as given, without checking that the agent exists.
+  2. **`NOC_AGENT_ID`** (trimmed), when set. `noc attach` sets it for a provider it resumes in the terminal (ATT-012). It is used as given, without checking that the agent exists.
   3. **The provider process.** When `NOC_AGENT_ID` is not set, the nearest ancestor process of this command named `claude` or `codex` (the lineage walk the hook path uses, [06-hooks.md](06-hooks.md) PL-001), matched against the `process_id` of an agent that is not `not_live`.
 
   When none applies there is no calling agent. The server is asked (`GET /v1/agents?all=true`) only when step 1 or step 3 has something to match; a failure of that request is a server error (CLI-008). The Claude session wins over `NOC_AGENT_ID` because a session started by hand inside another agent's terminal inherits that agent's `NOC_AGENT_ID`, which then names the wrong agent. A background Claude session does not inherit the environment of the command that started it, so `NOC_AGENT_ID` never reaches an agent that `noc spawn` started; step 1 is what identifies it.
@@ -964,12 +964,12 @@ After a plan is chosen (rows 4, 7–9, 11, 12) the common tail applies: executab
 - **Verified by:** `go/internal/attach/claude_roster_test.go` TestBackgroundJobForFindsTheRestoredJob; `go/internal/cli/run_test.go` TestAttachClaudeDecisionTable (row 8 and its no-job failure)
 
 #### ATT-012 Attach execution
-- **Behavior:** The CLI MUST run the final plan as a child with the resolved program and `plan.Arguments`, stdin/stdout/stderr connected to the CLI's own streams, cwd = plan directory, environment = CLI environment with `NOC_AGENT_ID=<agent id>`, killed if the CLI context is cancelled. It does not `exec(2)`-replace itself.
-- **Source:** `go/internal/cli/run.go` (runAttach); `go/internal/cli/server_lifecycle.go` (replaceEnvironmentValue)
-- **Verified by:** `go/internal/cli/run_test.go` TestAttachCodexRunsResume, TestAttachClaudeDecisionTable (cwd, `NOC_AGENT_ID`, arguments)
+- **Behavior:** The CLI MUST run the final plan with the resolved program and `plan.Arguments`, cwd = plan directory, and environment = the CLI's own with `NOC_AGENT_ID=<agent id>` when the provider will run the agent in this terminal (a resume). Every other `claude` command the CLI runs (`attach`, `--bg`, `agents`, `stop`, `respawn`) gets the CLI's environment without the variables that say where it was run from ([05-providers.md](05-providers.md) PRV-012), because it may start Claude's daemon (D-096). When its streams are the process's own stdin, stdout and stderr it MUST replace itself with the program (`execve`), so that the terminal's process is the provider and its command line is what a frontend reads (D-095). When that fails, or the caller gave other streams (tests), it runs the program as a child connected to them, killed if the CLI context is cancelled.
+- **Source:** `go/internal/cli/run.go` (runAttach); `go/internal/cli/server_process_unix.go` (replaceProcess); `go/internal/cli/server_lifecycle.go` (replaceEnvironmentValue)
+- **Verified by:** `go/internal/cli/server_lifecycle_unix_test.go` TestAttachBecomesTheProvider (process, cwd, exit status); `go/internal/cli/run_test.go` TestAttachCodexRunsResume, TestAttachClaudeDecisionTable (cwd, `NOC_AGENT_ID`, arguments)
 
 #### ATT-013 Attach exit status
-- **Behavior:** Child success → exit 0. Child exited with code N ≥ 0 → exit N (no message). Child killed by a signal (`ExitCode() == -1`) and CLI context cancelled → exit 130. Otherwise (start failure, or signal death without cancellation) → `noc: attach <provider> agent: <err>`, exit 1.
+- **Behavior:** When the CLI replaced itself (ATT-012) the exit status is the program's own. Otherwise: child success → exit 0. Child exited with code N ≥ 0 → exit N (no message). Child killed by a signal (`ExitCode() == -1`) and CLI context cancelled → exit 130. Otherwise (start failure, or signal death without cancellation) → `noc: attach <provider> agent: <err>`, exit 1.
 - **Source:** `go/internal/cli/run.go` (runAttach)
 - **Verified by:** `go/internal/cli/run_test.go` TestAttachCodexRunsResume, TestAttachClaudeDecisionTable (child exit 7 → 7); 130 and signal death UNTESTED.
 

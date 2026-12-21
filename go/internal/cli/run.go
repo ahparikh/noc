@@ -25,6 +25,7 @@ import (
 	"noc.local/noc/internal/doctor"
 	"noc.local/noc/internal/hooks"
 	"noc.local/noc/internal/localapi"
+	"noc.local/noc/internal/provider"
 	"noc.local/noc/internal/registry"
 	"noc.local/noc/internal/server"
 	setupcmd "noc.local/noc/internal/setup"
@@ -1087,7 +1088,7 @@ func runAttach(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	if plan.Mode == attach.ModeBackgroundResume {
 		restore := exec.CommandContext(ctx, program, plan.Arguments...)
 		restore.Dir = plan.Directory
-		restore.Env = environment
+		restore.Env = provider.PlacelessEnvironment(os.Environ())
 		output, err := restore.CombinedOutput()
 		if err != nil {
 			_, _ = stderr.Write(output)
@@ -1104,6 +1105,18 @@ func runAttach(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		plan = attach.Plan{Program: plan.Program, Arguments: []string{"attach", job}, Directory: plan.Directory, Mode: attach.ModeAttach}
 	}
 
+	if plan.Mode == attach.ModeAttach {
+		// This is a client of a session that runs elsewhere, and it may be
+		// what starts the daemon that runs them all.
+		environment = provider.PlacelessEnvironment(os.Environ())
+	}
+	// On the CLI's own streams the provider takes this process's place, so
+	// that whoever looks at the terminal sees the provider running in it, and
+	// not `noc attach <id>` when it shows something else by now. When that
+	// cannot be done, and for a caller with streams of its own, it is a child.
+	if stdin == os.Stdin && stdout == os.Stdout && stderr == os.Stderr && ctx.Err() == nil {
+		_ = replaceProcess(program, plan.Arguments, plan.Directory, environment)
+	}
 	child := exec.CommandContext(ctx, program, plan.Arguments...)
 	child.Dir = plan.Directory
 	child.Env = environment
@@ -1155,6 +1168,7 @@ func runLifecycle(ctx context.Context, verb string, planFor func(apiv1.Agent, st
 		return printError(stderr, fmt.Errorf("find %s executable %q: %w", agent.Provider, plan.Program, err))
 	}
 	child := exec.CommandContext(ctx, program, plan.Arguments...)
+	child.Env = provider.PlacelessEnvironment(os.Environ())
 	child.Stdout = stdout
 	child.Stderr = stderr
 	err = child.Run()

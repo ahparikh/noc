@@ -1,7 +1,7 @@
 //! The `bar` role: the tab bar of a session. It looks like Zellij's tab bar,
 //! with two differences: where that one says "Zellij", this one says which
-//! team the session belongs to, and at its right end two buttons open a
-//! pane where a new terminal pane would open: `+` a shell, `🤖` an agent.
+//! team the session belongs to, and at its right end two buttons open a new
+//! tab in the focused pane's directory: `+` a shell, `🤖` an agent.
 
 use crate::guest::team_label;
 use crate::view::{color_code, styled_span, truncate, Style};
@@ -10,9 +10,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use unicode_width::UnicodeWidthStr;
 use zellij_tile::prelude::{
-    get_focused_pane_info, get_pane_cwd, get_plugin_ids, open_terminal, run_command,
-    set_selectable, switch_tab_to, Event, InputMode, ModeInfo, Mouse, PaletteColor, PaneId,
-    TabInfo,
+    get_focused_pane_info, get_pane_cwd, run_command, set_selectable, switch_tab_to, Event,
+    InputMode, ModeInfo, Mouse, PaletteColor, PaneId, TabInfo,
 };
 
 const ARROW: &str = "\u{e0b0}";
@@ -20,9 +19,9 @@ const ARROW: &str = "\u{e0b0}";
 /// A button at the right end of the bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
-    /// A new pane with a shell.
+    /// A new tab with a shell.
     Shell,
-    /// A new pane running `agent_command`.
+    /// A new tab running `agent_command`.
     Agent,
 }
 
@@ -90,19 +89,20 @@ impl Default for BarState {
     }
 }
 
-/// `zellij action new-pane` running the agent button's command in
-/// `session`, in a pane that closes when the command exits.
-pub fn agent_pane_argv(session: &str, cwd: Option<&str>, command: &[String]) -> Vec<String> {
-    let mut argv: Vec<String> = ["zellij", "--session", session, "action", "new-pane"]
+/// `zellij action new-tab` in `session`: a shell when `command` is empty,
+/// else `command`, in a pane that closes when it exits.
+pub fn bar_tab_argv(session: &str, cwd: Option<&str>, command: &[String]) -> Vec<String> {
+    let mut argv: Vec<String> = ["zellij", "--session", session, "action", "new-tab"]
         .iter()
         .map(|s| s.to_string())
         .collect();
-    argv.push("--close-on-exit".to_string());
     if let Some(cwd) = cwd {
         argv.extend(["--cwd".to_string(), cwd.to_string()]);
     }
-    argv.push("--".to_string());
-    argv.extend(command.iter().cloned());
+    if !command.is_empty() {
+        argv.extend(["--close-on-exit".to_string(), "--".to_string()]);
+        argv.extend(command.iter().cloned());
+    }
     argv
 }
 
@@ -349,8 +349,8 @@ impl State {
                     .find(|(from, to, _)| (*from..*to).contains(&col))
                 {
                     match button {
-                        Button::Shell => self.open_bar_shell(),
-                        Button::Agent => self.open_bar_agent(),
+                        Button::Shell => self.open_bar_tab(&[]),
+                        Button::Agent => self.open_bar_tab(&self.bar.agent_command),
                     }
                 } else if let Some((_, _, tab)) = self
                     .bar
@@ -384,25 +384,17 @@ impl State {
         }
     }
 
-    /// The `+` button: a shell, where a new pane would open, in the focused
-    /// terminal's directory, or the session's when there is none.
-    fn open_bar_shell(&self) {
-        let cwd = Self::focused_cwd().unwrap_or_else(|| get_plugin_ids().initial_cwd);
-        open_terminal(cwd);
-    }
-
-    /// The agent button: a pane running `agent_command` where a new pane
-    /// would open, in the focused terminal's directory, which closes when
-    /// the agent exits. The plugin API cannot open a pane that closes on
-    /// exit, so the CLI does it.
-    fn open_bar_agent(&self) {
+    /// A button: a new tab running `command`, or a shell when it is empty,
+    /// in the focused terminal's directory. The plugin API cannot open a tab
+    /// whose command's pane closes on exit, so the CLI does it.
+    fn open_bar_tab(&self, command: &[String]) {
         let Some(session) = self.bar.session.as_deref() else {
             return;
         };
-        let argv = agent_pane_argv(
+        let argv = bar_tab_argv(
             session,
             Self::focused_cwd().as_deref().and_then(|p| p.to_str()),
-            &self.bar.agent_command,
+            command,
         );
         let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
         run_command(&argv, BTreeMap::new());
@@ -540,27 +532,33 @@ mod tests {
     }
 
     #[test]
-    fn the_agent_button_runs_claude_unless_told_otherwise() {
+    fn the_buttons_open_tabs_and_the_agent_is_claude_unless_told_otherwise() {
         let claude = agent_command(None);
         assert_eq!(
-            agent_pane_argv("noc--auth", Some("/w"), &claude),
+            bar_tab_argv("noc--auth", Some("/w"), &claude),
             [
                 "zellij",
                 "--session",
                 "noc--auth",
                 "action",
-                "new-pane",
-                "--close-on-exit",
+                "new-tab",
                 "--cwd",
                 "/w",
+                "--close-on-exit",
                 "--",
                 "claude"
             ]
         );
         assert_eq!(
-            agent_pane_argv("noc", None, &claude)[5..],
+            bar_tab_argv("noc", None, &claude)[5..],
             ["--close-on-exit", "--", "claude"]
         );
+        // `+`: a tab with no command is a shell.
+        assert_eq!(
+            bar_tab_argv("noc", Some("/w"), &[])[3..],
+            ["action", "new-tab", "--cwd", "/w"]
+        );
+        assert_eq!(bar_tab_argv("noc", None, &[])[3..], ["action", "new-tab"]);
         assert_eq!(agent_command(None), ["claude"]);
         assert_eq!(agent_command(Some("  ")), ["claude"]);
         assert_eq!(

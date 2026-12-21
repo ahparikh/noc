@@ -306,8 +306,8 @@ fn handle_session_key(app: &mut ZellijNoc, key: &KeyWithModifier) -> Option<Opti
         BareKey::Char('x') => {
             app.pending_g = false;
             let name = app.selected_session()?.name.clone();
-            if name == app.config.guest_session {
-                app.set_notice("ending it would end the pair; quit it from inside");
+            if app.sessions.len() <= 1 {
+                app.set_notice("ending the last one would end the pair; quit it from inside");
             } else {
                 app.pending_end = Some(name);
             }
@@ -1369,14 +1369,23 @@ mod tests {
                 name: "noc--auth".to_string()
             })
         );
-        // The inner session is not ended from here.
+        // The inner session can be ended too, while another runs.
         process_key(&mut app, &key('G'));
+        process_key(&mut app, &key('x'));
+        assert_eq!(app.pending_end.as_deref(), Some("noc"));
+        process_key(&mut app, &key('n'));
+        // The last session is not ended from here, whichever it is.
+        let running = app.sessions.clone();
+        app.sessions.truncate(1);
+        app.session_index = 0;
         let (_, intent) = process_key(&mut app, &key('x'));
         assert!(intent.is_none() && app.pending_end.is_none());
         assert_eq!(
             app.notice.as_deref(),
-            Some("ending it would end the pair; quit it from inside")
+            Some("ending the last one would end the pair; quit it from inside")
         );
+        app.sessions = running;
+        process_key(&mut app, &key('G'));
         // An agent's keys are refused; the panel's own still work.
         for c in ['p', 's', 'w', 'd', 'n', 'r', 't', 'T'] {
             let (_, intent) = process_key(&mut app, &key(c));

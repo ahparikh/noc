@@ -1465,3 +1465,101 @@ takes you to the agent. Other panes of the agent's old tab (a shell in its
 worktree) stay behind. The old pane is closed only once the client has
 left its session, so closing a session's last pane cannot end it under the
 client.
+
+### D-092: the bar's buttons open tabs
+
+`+` and `🤖` in the tab bar open a new tab, not a pane beside the focused
+one. This changes the last part of D-087; the directory is still the
+focused terminal's.
+
+**Why:** the buttons sit at the end of the row of tabs, where `+` means "new
+tab" everywhere else, and a tab is one agent (D-073): a second agent in a
+pane splits the first one's space and leaves the tab with no one name.
+**Consequence:** a pane beside the focused one is opened with Zellij's own
+keys, or with `p` and `w` in the sidebar.
+
+### D-093: a background session's team comes from the pane that shows it
+
+A new Claude background session joins the team of the session whose pane
+runs `claude attach <id>` for it. The binding its hooks report is not used,
+and no Claude agent is put in a team before its kind is known. This corrects
+D-088, which used the binding for every agent.
+
+**Why:** `claude --bg` and then `claude attach`, typed in a pane or run by a
+shell function, makes a background session, whose hooks report the pane
+Claude's daemon was first started from (D-050). (`claude` alone runs in its
+pane and reports that one.) The registry
+clears that binding only when reconciliation has said the agent is a
+background session, up to a few seconds after the first hook, and the sidebar
+had by then put the agent in the team of the daemon's pane. The pane's
+running command names the agent and cannot be inherited.
+**Consequence:** a background session joins a team only if the sidebar sees
+its pane within the 30 s, so one started in a session the sidebar has not
+shown stays in no team.
+
+### D-094: the host lasts while any inner session runs
+
+When the inner session has ended, the guest pane's loop attaches to a team's
+session that is still running, and it ends the host session only when there
+is none. `x` in the Teams section ends any session but the last one. This
+changes D-080, whose loop knew only the inner session.
+
+**Why:** closing the last pane of `noc` closed the window over every team
+still at work. Since D-072 `noc` is the session of the agents in no team, one
+among several, and nothing the others need. Making `noc` again whenever it
+ended was the alternative, but then quitting from inside would never end
+the pair.
+Ending the host is then the one way to end everything, so the loop ends the
+inner sessions when the host session is killed: before, they lived on out
+of sight, with the old plugin in them after an upgrade.
+**Consequence:** `zellij kill-session noc` no longer ends the pair while a
+team's session runs; `zellij kill-session noc-host` does. The loop cannot tell
+a host session that was killed from one whose Zellij server crashed, and
+ends the inner sessions after both. Claude background sessions outlive
+them; an agent running in a pane of its own does not.
+
+### D-095: Enter goes by what a pane shows, not by what it was opened for
+
+A pane holds the agent that is in it now: the one its running command names,
+or, when that is Claude's agent view (`claude agents`), the one its title
+names. Only a pane that says neither is taken by the command it was started
+with or by what the panel remembers. `noc attach` replaces itself with the
+provider, so that the running command is the provider's. A pane in the
+agent view keeps its own title. A pane left on Claude's list is replaced
+when its agent is opened again. An agent that is gone stands for the live
+agent with the same Claude job.
+
+**Why:** `Enter` opened a second tab for an agent that was already on screen,
+and went to the wrong tab for another. Two things make a pane and its start
+command part (seen with Claude Code 2.1.353). `←` in an attached session
+goes to Claude's list, from which any agent can be opened in the same
+pane; the client then calls itself `claude agents`, whichever it shows, and
+only the terminal title names the agent. And `/clear` keeps the job but
+gives it a new session ID, which is a new agent in the registry, while the
+pane says `noc attach` with the old one.
+**Consequence:** such a pane's frame shows Claude's title in place of
+`<host> · claude`. Two live agents with one name cannot be told apart in the
+agent view, and neither is found there. A `noc` older than this one stays
+in the pane as `noc attach`, and a pane it opened is still taken by that.
+
+### D-096: Claude's daemon is started from no place
+
+Every `claude` command noc runs, other than a resume in the terminal, gets
+an environment without the variables that say where it was run from: Zellij's
+session and pane, and `NOC_AGENT_ID`.
+
+**Why:** Claude starts its daemon on demand from whichever command needs it,
+and every background session inherits the daemon's environment for as long
+as it runs. Opening one agent from the sidebar gave all later sessions that
+agent's pane and ID, so a hook reported the wrong pane, and `zellij` run by
+an agent acted on that session. Starting the daemon from the host session
+instead was considered: Claude stops it when idle, the next command in any
+pane would start one again, and noc does not start provider runtimes on its
+own (INV-013). A client of a background session is only a view of it, so it
+has no use for the variables. Background sessions belong to a machine, not
+to a terminal, which is also what remote nodes assume (D-069).
+**Consequence:** a daemon that is already running keeps what it has. One
+started by `claude` typed in a pane still gets that pane's variables, so
+noc keeps ignoring what background sessions report (D-050, D-093). The
+names are Zellij's, like those the hook reads; the Go code does nothing
+else with them.

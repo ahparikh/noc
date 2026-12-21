@@ -223,17 +223,37 @@ pub fn attached_agent_id(command: &str, noc_bin: &str) -> Option<String> {
     (basename(tokens[0]) == basename(noc_bin)).then(|| tokens[tokens.len() - 1].to_string())
 }
 
+/// The agent `noc attach <id>` is about. Claude gives a session a new id when
+/// its conversation is cleared, and the registry then has a new agent of the
+/// same job: an agent that is gone stands for the live one of its job.
+fn attached_agent<'a>(agents: &'a [Agent], id: &str) -> Option<&'a Agent> {
+    let agent = agents.iter().find(|a| a.id == id)?;
+    let job = agent.native_short_id.trim();
+    if agent.live_state != "not_live" || job.is_empty() {
+        return Some(agent);
+    }
+    agents
+        .iter()
+        .find(|a| {
+            a.live_state == "live"
+                && a.provider == agent.provider
+                && a.native_short_id.trim() == job
+        })
+        .or(Some(agent))
+}
+
 /// The agent a command line names: `<noc_bin> attach <id>`, or else the one
 /// agent whose native session id (whole or short) is one of the command's
-/// words, as in `claude attach 2f5ac2d2` or `codex resume <id>`. A word is
-/// also what follows `=` (`--resume=<id>`).
+/// words, as in `claude attach 2f5ac2d2` or `codex resume <id>`; the live
+/// one when others are gone. A word is also what follows `=`
+/// (`--resume=<id>`).
 pub fn agent_named_by_command<'a>(
     agents: &'a [Agent],
     command: &str,
     noc_bin: &str,
 ) -> Option<&'a Agent> {
     if let Some(agent) =
-        attached_agent_id(command, noc_bin).and_then(|id| agents.iter().find(|a| a.id == id))
+        attached_agent_id(command, noc_bin).and_then(|id| attached_agent(agents, &id))
     {
         return Some(agent);
     }
@@ -243,26 +263,57 @@ pub fn agent_named_by_command<'a>(
         .map(|t| t.rsplit('=').next().unwrap_or(t))
         .filter(|t| !t.is_empty())
         .collect();
-    let mut matches = agents.iter().filter(|a| {
-        [a.native_session_id.trim(), a.native_short_id.trim()]
-            .iter()
-            .any(|id| !id.is_empty() && words.contains(id))
-    });
-    let first = matches.next()?;
-    matches.next().is_none().then_some(first)
+    let named: Vec<&Agent> = agents
+        .iter()
+        .filter(|a| {
+            [a.native_session_id.trim(), a.native_short_id.trim()]
+                .iter()
+                .any(|id| !id.is_empty() && words.contains(id))
+        })
+        .collect();
+    if let [one] = named.as_slice() {
+        return Some(one);
+    }
+    let mut live = named.into_iter().filter(|a| a.live_state != "not_live");
+    let first = live.next()?;
+    live.next().is_none().then_some(first)
 }
 
-/// The agent named by the command a pane was started with or, failing
-/// that, by the command running in it now.
-pub fn agent_named_by_pane_command<'a>(
-    agents: &'a [Agent],
-    pane: &ScanPane,
-    noc_bin: &str,
-) -> Option<&'a Agent> {
-    [&pane.terminal_command, &pane.pane_command]
+/// Whether a pane runs Claude's agent view (`claude agents`). A Claude client
+/// says it does from the moment its user leaves the agent it was started
+/// on, also while it shows another one.
+pub fn in_agent_view(pane: &ScanPane) -> bool {
+    let mut words = pane
+        .pane_command
+        .as_deref()
+        .unwrap_or_default()
+        .split_whitespace();
+    words.next().map(basename) == Some("claude") && words.next() == Some("agents")
+}
+
+/// What a live pane shows, from what runs in it.
+#[derive(Debug, Clone, Copy)]
+pub enum Shown<'a> {
+    Agent(&'a Agent),
+    /// Claude's agent view, on its list or on an agent that is not known.
+    AgentView,
+    /// Its commands name no agent.
+    Unknown,
+}
+
+/// What a pane shows: in Claude's agent view the agent its title names,
+/// otherwise the one named by the command running in it now or, failing
+/// that, by the command it was started with.
+pub fn shown_in_pane<'a>(agents: &'a [Agent], pane: &ScanPane, noc_bin: &str) -> Shown<'a> {
+    if in_agent_view(pane) {
+        return named_by_title(agents, &pane.title, |a| a.live_state != "not_live")
+            .map_or(Shown::AgentView, Shown::Agent);
+    }
+    [&pane.pane_command, &pane.terminal_command]
         .into_iter()
         .flatten()
         .find_map(|command| agent_named_by_command(agents, command, noc_bin))
+        .map_or(Shown::Unknown, Shown::Agent)
 }
 
 /// `NOC: ` and a leading `✳ ` (or any non-alphanumerics) are not the name.
@@ -275,13 +326,22 @@ fn pane_title_name(title: &str) -> &str {
 
 /// The one live (non-Quiet) agent whose name equals the pane title.
 pub fn agent_named_by_pane_title<'a>(agents: &'a [Agent], title: &str) -> Option<&'a Agent> {
+    named_by_title(agents, title, |a| a.group() != AgentGroup::Quiet)
+}
+
+/// The one agent among those that `counts` whose name equals the pane title.
+fn named_by_title<'a>(
+    agents: &'a [Agent],
+    title: &str,
+    counts: impl Fn(&Agent) -> bool,
+) -> Option<&'a Agent> {
     let name = pane_title_name(title);
     if name.is_empty() {
         return None;
     }
-    let mut matches = agents.iter().filter(|a| {
-        a.group() != AgentGroup::Quiet && (a.user_name.trim() == name || a.name.trim() == name)
-    });
+    let mut matches = agents
+        .iter()
+        .filter(|a| counts(a) && (a.user_name.trim() == name || a.name.trim() == name));
     let first = matches.next()?;
     matches.next().is_none().then_some(first)
 }
@@ -296,14 +356,16 @@ pub fn agent_in_pane<'a>(
     if pane.is_plugin || pane.exited {
         return None;
     }
+    match shown_in_pane(agents, pane, noc_bin) {
+        Shown::Agent(agent) => return Some(agent),
+        Shown::AgentView => return None,
+        Shown::Unknown => {}
+    }
     if let Some(agent) = launched
         .iter()
         .find(|(_, l)| l.id == pane.id)
         .and_then(|(id, _)| agents.iter().find(|a| &a.id == id))
     {
-        return Some(agent);
-    }
-    if let Some(agent) = agent_named_by_pane_command(agents, pane, noc_bin) {
         return Some(agent);
     }
     if let Some(agent) = agent_named_by_pane_title(agents, &pane.title) {
@@ -605,6 +667,76 @@ mod tests {
     }
 
     #[test]
+    fn a_pane_shows_the_agent_its_client_was_moved_to() {
+        let agents = vec![
+            agent(
+                r#"{"id":"a1","provider":"claude","name":"alpha","native_short_id":"26992ce8","live_state":"live","display_state":"idle","bucket":"quiet"}"#,
+            ),
+            agent(
+                r#"{"id":"a2","provider":"claude","name":"beta","native_short_id":"c97f31e2","live_state":"live","display_state":"idle","bucket":"quiet"}"#,
+            ),
+        ];
+        let pane = |runs: &str, title: &str| ScanPane {
+            title: title.to_string(),
+            terminal_command: Some("noc attach a1".to_string()),
+            pane_command: Some(runs.to_string()),
+            ..terminal(1, 0, 10, 10)
+        };
+        let shown = |p: &ScanPane| match shown_in_pane(&agents, p, "noc") {
+            Shown::Agent(agent) => agent.id.clone(),
+            other => format!("{other:?}"),
+        };
+        // Claude pads the command it reports when that gets shorter.
+        assert_eq!(shown(&pane("/bin/claude attach 26992ce8", "alpha")), "a1");
+        // Left for Claude's list, and then for another agent, which its
+        // title names, whatever the pane was opened for.
+        let list = pane(
+            "claude agents            ",
+            "1 awaiting input \u{b7} claude agents",
+        );
+        assert_eq!(shown(&list), "AgentView");
+        assert_eq!(shown(&pane("claude agents", "\u{2733} beta")), "a2");
+        assert_eq!(shown(&pane("claude agents", "alpha")), "a1");
+        // The pane noc remembers opening for a1 is not a1's any more.
+        let launched: BTreeMap<String, LaunchedPane> = [(
+            "a1".to_string(),
+            LaunchedPane {
+                id: 1,
+                observed: true,
+            },
+        )]
+        .into();
+        assert!(agent_in_pane(&agents, &list, &launched, "noc", None).is_none());
+        // Seen through ssh, the pane is known by what it was started with.
+        let remote = pane("ssh -t devbox noc attach a1", "alpha");
+        assert_eq!(shown(&remote), "a1");
+        // A command that only mentions agents is not the agent view.
+        assert_eq!(shown(&pane("vim agents", "beta")), "a1");
+    }
+
+    #[test]
+    fn a_cleared_conversation_is_still_the_agent_of_its_pane() {
+        // `/clear` keeps the job and changes the session: a new agent.
+        let agents = vec![
+            agent(
+                r#"{"id":"new","provider":"claude","native_session_id":"89821967-03eb","native_short_id":"c97f31e2","live_state":"live"}"#,
+            ),
+            agent(
+                r#"{"id":"old","provider":"claude","native_session_id":"c97f31e2-6cac","native_short_id":"c97f31e2","live_state":"not_live"}"#,
+            ),
+            agent(r#"{"id":"gone","provider":"claude","live_state":"not_live"}"#),
+        ];
+        let named =
+            |command: &str| agent_named_by_command(&agents, command, "noc").map(|a| a.id.as_str());
+        assert_eq!(named("noc attach old"), Some("new"));
+        assert_eq!(named("claude attach c97f31e2"), Some("new"));
+        assert_eq!(named("noc attach new"), Some("new"));
+        // One that ended without a successor is itself.
+        assert_eq!(named("noc attach gone"), Some("gone"));
+        assert_eq!(named("claude --resume c97f31e2-6cac"), Some("old"));
+    }
+
+    #[test]
     fn matches_a_hand_attached_pane_by_its_claude_title() {
         let agents = vec![
             agent(
@@ -792,14 +924,14 @@ mod tests {
         ] {
             assert_eq!(running(other), None, "{other:?}");
         }
-        // The command the pane was started with comes first.
+        // The command running now comes first: the pane has moved on.
         let both = ScanPane {
             pane_command: Some("claude attach 2f5ac2d2".to_string()),
             ..command_pane(41, 0, "noc attach n3")
         };
         assert_eq!(
             agent_in_pane(&ids, &both, &BTreeMap::new(), "noc", None).map(|a| a.id.as_str()),
-            Some("n3")
+            Some("n1")
         );
         // Two bindings on pane 30: the newest observation wins; its empty session matches.
         assert_eq!(

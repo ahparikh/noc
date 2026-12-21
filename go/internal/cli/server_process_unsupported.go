@@ -11,6 +11,8 @@ var errUnsupportedPlatform = errors.New("background server mode is supported onl
 
 func configureBackgroundCommand(*exec.Cmd) error { return errUnsupportedPlatform }
 
+func replaceProcess(string, []string, string, []string) error { return errUnsupportedPlatform }
+
 func processIsAlive(int) (bool, error) { return false, errUnsupportedPlatform }
 
 func signalProcessTermination(int) error { return errUnsupportedPlatform }

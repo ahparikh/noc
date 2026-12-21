@@ -326,15 +326,53 @@ pub struct NewAgents {
     pub waiting: BTreeMap<String, f64>,
 }
 
-/// The `(agent, team)` pairs to put together: a new agent in no team whose
-/// newest Zellij binding is to a team's session of `guest` joins that team.
-/// An agent is considered from its first appearance for
-/// `JOIN_WINDOW_SECS`, and once: a team given or taken away later is left
-/// as it is.
+/// The session an agent was started in, once that can be told. The hooks of a
+/// Claude background session run in Claude's daemon and report the pane the
+/// daemon was first started from, and the registry learns that a session is
+/// one only after its first hook. So a Claude agent's binding counts once its
+/// kind is known, and a background session is where a pane of `sessions`
+/// runs a client of it that noc did not open.
+fn started_in<'a>(
+    agent: &'a Agent,
+    sessions: &[&'a GuestSnapshot],
+    noc_bin: &str,
+) -> Option<&'a str> {
+    if agent.provider == "claude" {
+        match agent.source_kind.as_str() {
+            "" => return None,
+            "background" => {
+                let one = std::slice::from_ref(agent);
+                let named = |command: &Option<String>| {
+                    command.as_deref().is_some_and(|c| {
+                        crate::panes::agent_named_by_command(one, c, noc_bin).is_some()
+                    })
+                };
+                return sessions
+                    .iter()
+                    .find(|s| {
+                        s.panes.iter().any(|p| {
+                            !p.exited && !named(&p.terminal_command) && named(&p.pane_command)
+                        })
+                    })
+                    .map(|s| s.session.as_str());
+            }
+            _ => {}
+        }
+    }
+    agent.zellij_bindings().first().map(|b| b.session.as_str())
+}
+
+/// The `(agent, team)` pairs to put together: a new agent in no team that was
+/// started in a team's session of `guest` (`started_in`) joins that team.
+/// `sessions` are the last snapshots of the inner sessions. An agent is
+/// considered from its first appearance for `JOIN_WINDOW_SECS`, and once: a
+/// team given or taken away later is left as it is.
 pub fn teams_to_join(
     new: &mut NewAgents,
     agents: &[Agent],
+    sessions: &[&GuestSnapshot],
     guest: &str,
+    noc_bin: &str,
     now: f64,
 ) -> Vec<(String, String)> {
     for agent in agents {
@@ -354,10 +392,8 @@ pub fn teams_to_join(
         if !agent.team.trim().is_empty() {
             return false;
         }
-        let team = agent
-            .zellij_bindings()
-            .first()
-            .and_then(|b| session_team(guest, &b.session));
+        let team =
+            started_in(agent, sessions, noc_bin).and_then(|session| session_team(guest, session));
         if let Some(team) = team {
             join.push((id.clone(), team.to_string()));
             return false;
@@ -1671,10 +1707,23 @@ impl State {
         if self.app.flat {
             return;
         }
+        let sessions: Vec<&GuestSnapshot> = self
+            .guest
+            .snapshot
+            .iter()
+            .chain(
+                self.guest
+                    .sessions
+                    .values()
+                    .filter_map(|s| s.snapshot.as_ref()),
+            )
+            .collect();
         let joins = teams_to_join(
             &mut self.guest.new_agents,
             &self.app.agents,
+            &sessions,
             &self.config.guest_session,
+            &self.config.noc_bin,
             now_secs(),
         );
         if !self.permissions_granted {
@@ -2530,7 +2579,9 @@ mod tests {
         let mut new = NewAgents::default();
         // The first snapshot: every agent in it is old, wherever it runs.
         let old = agent("old", "", "noc--auth");
-        assert!(teams_to_join(&mut new, std::slice::from_ref(&old), "noc", 0.0).is_empty());
+        assert!(
+            teams_to_join(&mut new, std::slice::from_ref(&old), &[], "noc", "noc", 0.0).is_empty()
+        );
         // New agents: one in a team's session, one in the inner session,
         // one already in a team, one that names no session yet.
         let agents = vec![
@@ -2541,26 +2592,99 @@ mod tests {
             agent("later", "", ""),
         ];
         assert_eq!(
-            teams_to_join(&mut new, &agents, "noc", 1.0),
+            teams_to_join(&mut new, &agents, &[], "noc", "noc", 1.0),
             [("cli".to_string(), "auth".to_string())]
         );
         // Each agent once: "cli" is not asked again, and leaving the team
         // later is left alone.
         let mut agents = agents;
         agents[3] = agent("teamed", "", "noc--auth");
-        assert!(teams_to_join(&mut new, &agents, "noc", 2.0).is_empty());
+        assert!(teams_to_join(&mut new, &agents, &[], "noc", "noc", 2.0).is_empty());
         // "later" names its session within the window, and joins.
         agents[4] = agent("later", "", "noc--web");
         assert_eq!(
-            teams_to_join(&mut new, &agents, "noc", 10.0),
+            teams_to_join(&mut new, &agents, &[], "noc", "noc", 10.0),
             [("later".to_string(), "web".to_string())]
         );
         // After the window an agent is left in no team.
         agents.push(agent("slow", "", ""));
-        assert!(teams_to_join(&mut new, &agents, "noc", 11.0).is_empty());
+        assert!(teams_to_join(&mut new, &agents, &[], "noc", "noc", 11.0).is_empty());
         agents[5] = agent("slow", "", "noc--web");
-        assert!(teams_to_join(&mut new, &agents, "noc", 11.0 + JOIN_WINDOW_SECS).is_empty());
+        assert!(teams_to_join(
+            &mut new,
+            &agents,
+            &[],
+            "noc",
+            "noc",
+            11.0 + JOIN_WINDOW_SECS
+        )
+        .is_empty());
         assert!(new.waiting.is_empty());
+    }
+
+    #[test]
+    fn a_background_agent_joins_the_team_of_the_pane_that_shows_it() {
+        // The registry's row for a session typed as `claude` in noc--auth,
+        // whose daemon was started from a pane of noc--web.
+        let agent = |kind: &str, bound: bool| {
+            let bindings = if bound {
+                r#","frontend_bindings":[{"kind":"zellij","session":"noc--web","pane_id":"terminal_1","state":"observed","observed_at":"t"}]"#
+            } else {
+                ""
+            };
+            parse_agent(&format!(
+                r#"{{"id":"a1","provider":"claude","native_session_id":"2f5ac2d2-x","native_short_id":"2f5ac2d2","live_state":"live","source_kind":"{kind}"{bindings}}}"#
+            ))
+            .unwrap()
+        };
+        let session = |name: &str, started: Option<&str>, runs: &str| GuestSnapshot {
+            session: name.to_string(),
+            panes: vec![ScanPane {
+                id: 1,
+                terminal_command: started.map(str::to_string),
+                pane_command: Some(runs.to_string()),
+                ..ScanPane::default()
+            }],
+            ..GuestSnapshot::default()
+        };
+        let mut new = NewAgents {
+            started: true,
+            ..NewAgents::default()
+        };
+        let mut join = |agent: Agent, sessions: &[&GuestSnapshot], now: f64| {
+            teams_to_join(&mut new, &[agent], sessions, "noc", "noc", now)
+        };
+        let web = session("noc--web", None, "zsh");
+        let auth = session("noc--auth", None, "claude attach 2f5ac2d2");
+        // Its kind is not known yet: the pane its hook reported is not used.
+        assert!(join(agent("", true), &[&web, &auth], 0.0).is_empty());
+        // Nor is it once the agent is known to be a background session.
+        assert!(join(agent("background", true), &[&web], 1.0).is_empty());
+        // A pane noc opened for it says nothing about where it started.
+        let opened = session("noc--web", Some("noc attach a1"), "claude attach 2f5ac2d2");
+        assert!(join(agent("background", false), &[&opened], 2.0).is_empty());
+        // The pane that shows it does, also when `claude` is its command.
+        let button = session("noc--auth", Some("claude"), "claude attach 2f5ac2d2");
+        assert_eq!(
+            join(agent("background", false), &[&opened, &button], 3.0),
+            [("a1".to_string(), "auth".to_string())]
+        );
+        // A session in a terminal of its own is where its hook says.
+        let mut new = NewAgents {
+            started: true,
+            ..NewAgents::default()
+        };
+        assert_eq!(
+            teams_to_join(
+                &mut new,
+                &[agent("interactive", true)],
+                &[&auth],
+                "noc",
+                "noc",
+                0.0
+            ),
+            [("a1".to_string(), "web".to_string())]
+        );
     }
 
     #[test]

@@ -1477,3 +1477,20 @@ tab" everywhere else, and a tab is one agent (D-073): a second agent in a
 pane splits the first one's space and leaves the tab with no one name.
 **Consequence:** a pane beside the focused one is opened with Zellij's own
 keys, or with `p` and `w` in the sidebar.
+
+### D-093: a background session's team comes from the pane that shows it
+
+A new Claude background session joins the team of the session whose pane
+runs `claude attach <id>` for it. The binding its hooks report is not used,
+and no Claude agent is put in a team before its kind is known. This corrects
+D-088, which used the binding for every agent.
+
+**Why:** `claude` typed in a pane can start a background session, whose hooks
+report the pane Claude's daemon was first started from (D-050). The registry
+clears that binding only when reconciliation has said the agent is a
+background session, up to a few seconds after the first hook, and the sidebar
+had by then put the agent in the team of the daemon's pane. The pane's
+running command names the agent and cannot be inherited.
+**Consequence:** a background session joins a team only if the sidebar sees
+its pane within the 30 s, so one started in a session the sidebar has not
+shown stays in no team.

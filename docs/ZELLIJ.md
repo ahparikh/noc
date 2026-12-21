@@ -383,9 +383,8 @@ The first tab of `layouts/noc-inner.kdl` has noc's tab bar in place of
 Zellij's: the plugin again, with `role "bar"`. It starts with the team whose
 session is on show (`no-team` in `noc`), then shows the tabs as Zellij's bar
 does, and ends with two buttons. A click on a tab goes to it. `+` opens a
-shell and `🤖` a pane running `claude`, both in the directory of the
-focused pane, which is where a new terminal pane would start; the agent's
-pane closes when `claude` exits. To run something else, set
+new tab with a shell and `🤖` a new tab running `claude`, both in the
+directory of the focused pane; the agent's tab closes when `claude` exits. To run something else, set
 `agent_command` in the bar's block (`agent_command "claude --model
 opus"`). For Zellij's own bar, put back
 `plugin location="tab-bar"`.

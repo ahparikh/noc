@@ -1465,3 +1465,15 @@ takes you to the agent. Other panes of the agent's old tab (a shell in its
 worktree) stay behind. The old pane is closed only once the client has
 left its session, so closing a session's last pane cannot end it under the
 client.
+
+### D-092: the bar's buttons open tabs
+
+`+` and `🤖` in the tab bar open a new tab, not a pane beside the focused
+one. This changes the last part of D-087; the directory is still the
+focused terminal's.
+
+**Why:** the buttons sit at the end of the row of tabs, where `+` means "new
+tab" everywhere else, and a tab is one agent (D-073): a second agent in a
+pane splits the first one's space and leaves the tab with no one name.
+**Consequence:** a pane beside the focused one is opened with Zellij's own
+keys, or with `p` and `w` in the sidebar.

@@ -220,6 +220,13 @@ check "the keyboard starts in the inner session" wait_for 5 host_focus_is "$GUES
 check "inner session's tab bar is noc's, with the agent button" \
 	wait_for 10 sh -c "tmux capture-pane -p -t '$TMUX_SESSION' | sed -n 1p | grep -q -F '🤖'"
 check "the inner session's tab bar names no team" bar_says no-team
+# A left click on "+", which is drawn 11 columns from the right edge.
+TABS_BEFORE="$(inner_tab_count)"
+PLUS=$(($(tmux display-message -p -t "$TMUX_SESSION" '#{pane_width}') - 8))
+keys -l "$(printf '\033[<0;%d;1M\033[<0;%d;1m' "$PLUS" "$PLUS")"
+more_tabs() { [ "$(inner_tab_count)" = "$((TABS_BEFORE + 1))" ]; }
+check "a click on + opens a new tab" wait_for 5 more_tabs
+z --session "$INNER" action close-tab >/dev/null 2>&1
 
 # The inner session starts locked (inner_mode in the host layout): Zellij's
 # own Ctrl-t n opens no tab. Unlocked with Ctrl-g, it still types what

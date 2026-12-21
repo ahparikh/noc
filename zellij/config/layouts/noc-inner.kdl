@@ -11,9 +11,9 @@
 // default layout with noc's tab bar in place of Zellij's; change it freely.
 // noc's bar starts with the team whose session you are looking at ("no-team"
 // for the agents in no team), then the tabs as Zellij draws them, and ends
-// with two buttons that open a pane in the directory a new terminal pane
-// would get: "+" a shell, and the robot `agent_command`, in a pane that
-// closes when the agent exits. An agent started in a team's session joins
+// with two buttons that open a new tab in the focused pane's directory:
+// "+" a shell, and the robot `agent_command`, in a tab that closes when
+// the agent exits. An agent started in a team's session joins
 // that team. The plugin location must be the one
 // loaded in layouts/noc-host.kdl. For Zellij's own bar, put back
 // `plugin location="tab-bar"`.

@@ -6,7 +6,10 @@
 //
 //     zellij attach --create noc-host options --default-layout noc-host
 //
-// To end both sessions: zellij kill-session noc
+// The host ends when the last inner session does. To end them all, from a
+// plain terminal:
+//
+//     zellij ls -sn | grep -E '^noc(--|$)' | xargs -n 1 zellij kill-session
 //
 // The host session has one tab: the sidebar, and a guest pane that keeps a
 // client of your own session ("noc") attached. Everything you do happens in
@@ -91,15 +94,16 @@ layout {
         // the layout and options in layouts/noc-inner.kdl, and attaches to
         // it again whenever its client exits: because you detached (the
         // sidebar then detaches the host too, so one detach leaves both),
-        // or because the team's session it was showing ended. It ends the
-        // host session when the inner session has ended. The sidebar moves
+        // or because the session it was showing ended. When the inner session
+        // itself has ended it attaches to a team's session that is still
+        // running, and when none is, it ends the host session. The sidebar moves
         // this client between the inner session and the teams' sessions.
         // It starts nothing until the sidebar says so, by typing a line
         // here once it has its permissions: the host session comes up
         // first and the inner session after it. If the sidebar cannot run,
         // Enter in this pane starts the inner session without it.
         pane borderless=true focus=true command="sh" {
-            args "-c" "inner=noc; host=noc-host; unset ZELLIJ ZELLIJ_SESSION_NAME ZELLIJ_PANE_ID; { sleep 2; echo 'Waiting for the noc sidebar. If it asks for its permissions, answer y there. Enter here starts without it.'; } & read -r _; kill $! 2>/dev/null; while :; do zellij attach --create \"$inner\" options --default-layout noc-inner; sleep 0.5; if zellij list-sessions --no-formatting 2>/dev/null | grep -v EXITED | grep -q \"^$inner \"; then sleep 1; else zellij kill-session \"$host\"; exit 0; fi; done"
+            args "-c" "inner=noc; host=noc-host; unset ZELLIJ ZELLIJ_SESSION_NAME ZELLIJ_PANE_ID; { sleep 2; echo 'Waiting for the noc sidebar. If it asks for its permissions, answer y there. Enter here starts without it.'; } & read -r _; kill $! 2>/dev/null; show=$inner; while :; do if [ \"$show\" = \"$inner\" ]; then zellij attach --create \"$inner\" options --default-layout noc-inner; else zellij attach \"$show\"; fi; sleep 0.5; live=$(zellij list-sessions --no-formatting 2>/dev/null | grep -v EXITED | cut -d ' ' -f 1); show=$(echo \"$live\" | grep -x -- \"$inner\" || echo \"$live\" | grep -- \"^$inner--.\" | head -n 1); if [ -n \"$show\" ]; then sleep 1; else zellij kill-session \"$host\"; exit 0; fi; done"
         }
     }
 }

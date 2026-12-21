@@ -33,8 +33,9 @@ layout {
 
 // Options for the inner session only. Anything that config.kdl accepts can go
 // here, and it overrides config.kdl for this one session. They are read when
-// the session is created: to apply a change, end the pair (`zellij kill-session noc`) and
-// start it again.
+// the session is created: to apply a change, end every inner
+// session (the command is at the top of layouts/noc-host.kdl) and start the
+// pair again.
 
 // Do not set `default_mode "locked"` here to start locked: Zellij then types
 // nothing into a pane while the session is unlocked. `inner_mode` in

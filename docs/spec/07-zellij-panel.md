@@ -1225,8 +1225,8 @@ Public API fields that are not modelled are silently ignored, e.g.
   `state     running, out of sight`; unless the list holds search results,
   `agents    {N}`, the number of listed agents in that team, and under it,
   indented two spaces, the counts of what they need when there are any;
-  and `Enter shows it; x ends it.`, or `Enter shows it.` for the inner
-  session. All but the first line are muted.
+  and `Enter shows it; x ends it.`, or `Enter shows it.` when it is the
+  only session listed. All but the first line are muted.
 - **Source:** `zellij/src/view.rs` (session_detail_lines, inline_detail_lines)
 - **Verified by:** `zellij/src/view.rs` the_section_with_the_keys_shows_its_selection_and_its_details
 
@@ -1541,7 +1541,7 @@ afterwards are specified in [08-zellij-host.md](08-zellij-host.md).
   | `j`, `Down` / `k`, `Up` | select the next / previous session; the notice is cleared |
   | `gg` / `G` | the first / the last session |
   | `Enter`, `l`, `o` | raise the ShowSession intent for the selected session: it is shown and given the keyboard, and Agents has the keys again ([08-zellij-host.md](08-zellij-host.md) ZT-014) |
-  | `x` | on a team's session, ask `End session {label}?  y / n` on the status line; on the inner session, the notice `ending it would end the pair; quit it from inside` |
+  | `x` | ask `End session {label}?  y / n` on the status line; when it is the only session listed, the notice `ending the last one would end the pair; quit it from inside` |
   | `h`, `Left` | give the keys back to Agents |
   | `Esc` | give the keys back to Agents, unless the status box or help is open or a search is in effect, which `Esc` closes first (ZK-007) |
   | `p`, `s`, `w`, `d`, `n`, `r`, `t`, `T`, `Space` | the notice `that key is for an agent; Tab goes back to them`; nothing else |

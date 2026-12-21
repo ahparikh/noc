@@ -78,9 +78,15 @@ running, so it is worth an alias:
 alias znoc='zellij attach --create noc-host options --default-layout noc-host'
 ```
 
-`Alt d` detaches and leaves both sessions running. To end both, end the
-inner session: quit it, or run `zellij kill-session noc`. The host session
-ends with it.
+`Alt d` detaches and leaves both sessions running. The host session ends
+when the last inner session does: `noc` and the teams' sessions (see
+[below](#keys)) are equal in this, so quitting `noc` while a
+team's session runs shows that one instead. To end the whole pair, run this
+from a plain terminal; it closes every pane in those sessions:
+
+```sh
+zellij ls -sn | grep -E '^noc(--|$)' | xargs -n 1 zellij kill-session
+```
 
 The first time, the sidebar shows Zellij's permission prompt for the plugin.
 Answer `y`. Zellij remembers the answer for that plugin location.
@@ -200,8 +206,9 @@ bar starts with the team whose session you are looking at, or `no-team`. A sessi
 another session is on show. Moving between sessions does not detach anything.
 `p`, `s` and `w` act in the session on show. When a team's session ends (you
 closed its last tab, or ran `zellij kill-session noc--<team>`) the guest
-pane shows `noc` again; ending `noc` ends the host session, and any team
-sessions still running are found again at the next start.
+pane shows `noc` again, or, when `noc` has ended too, a team's session that
+is still running. Opening an agent in no team starts `noc` again. When no
+inner session is left the host session ends.
 
 The sidebar has three sections, each under its title: **Agents**, the
 list, with each agent's age at the right edge of its row; **Teams**,
@@ -217,8 +224,8 @@ details of the list you are in and back out; the section that has them has
 its title in the accent colour.
 
 - In **Teams**, `j`/`k` move, `Enter` shows the session and returns the
-  keyboard to it, and `x` ends a team's session after asking (`noc` itself
-  is not ended from here). `Esc` or `h` goes back to the agents.
+  keyboard to it, and `x` ends it after asking (the last one
+  cannot be ended from here: that would end the pair). `Esc` or `h` goes back to the agents.
 - In **Details**, `j`/`k` (and `Ctrl d`/`Ctrl u`, `gg`/`G`) scroll when
   there is more than fits, and the title says which lines you are looking
   at (`Details  3-13/15`). `l`/`h` or the arrow keys move it sideways, to
@@ -372,8 +379,8 @@ Delete it to get Zellij's normal behaviour back. Do not add
 `default_mode "locked"` to start locked: with it Zellij types nothing into
 a pane while the session is unlocked. `inner_mode` in `noc-host.kdl` starts
 the sessions locked without that. The options are read
-when the inner session is created, so after a change end the pair
-(`zellij kill-session noc`) and start it again. The file's `layout` block is the inner session's first tab; it
+when the inner session is created, so after a change
+[end the pair](#start-and-stop) and start it again. The file's `layout` block is the inner session's first tab; it
 replaces `default_layout` for that session. Each team's session is created
 from this same file, so everything in it applies to them too.
 
@@ -421,8 +428,8 @@ marker shows. `update_check "false"` turns the check off.
 
 To upgrade, run the setup script again (it installs the latest release's
 layouts and keeps your settings, see
-[Installing the files](#installing-the-files)), then start the pair again
-(`zellij kill-session noc`, then the start line):
+[Installing the files](#installing-the-files)), then [end the pair](#start-and-stop) and
+start it again:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ahparikh/noc/main/zellij/install-config.sh | bash
@@ -465,7 +472,8 @@ bind "Alt t" { FocusPreviousPane; Write 27 116; }   // ESC t
   focuses agents there with `zellij --session noc action …` and `zellij run`.
 - **The guest pane is a small shell loop**, written out in the layout. It
   creates the inner session on first start, attaches to it again whenever
-  its client exits, and ends the host session when the inner session ends.
+  its client exits, or to a team's session when
+  the inner session has ended, and ends the host session when none is left.
   When the client exited because you detached, the sidebar detaches the
   host too.
 - **The registry is read through the CLI only**: `noc ls --json --all`,
@@ -490,8 +498,8 @@ bind "Alt t" { FocusPreviousPane; Write 27 116; }   // ESC t
 | The guest pane says `Waiting for the noc sidebar` | The sidebar starts the inner session once it has its permissions. Answer `y` in the sidebar, or press Enter in the guest pane to start without it. |
 | A yellow dot; the status box says `inner session "noc" is not running` | The guest pane's loop is not attached. Check that `guest_session` matches `inner=` in the layout. |
 | The inner session's status bar looks unfocused | Press `Alt m` twice. The sidebar tells the inner client it has the keyboard each time it comes back. |
-| Unlocked (`Ctrl g`), nothing you type reaches the pane | `layouts/noc-inner.kdl` still has `default_mode "locked"`, as 0.3.0 shipped it. Delete the line, set `inner_mode "locked"` in `noc-host.kdl`, and start the pair again (`zellij kill-session noc`). |
+| Unlocked (`Ctrl g`), nothing you type reaches the pane | `layouts/noc-inner.kdl` still has `default_mode "locked"`, as 0.3.0 shipped it. Delete the line, set `inner_mode "locked"` in `noc-host.kdl`, then [end the pair](#start-and-stop) and start it again. |
 | The inner theme does not change | Both `home_theme` and `away_theme` must be set in `noc-host.kdl`, the bindings in `noc-inner.kdl` must name the same two themes, and both themes must exist. |
 | The pair starts and ends at once | `layouts/noc-inner.kdl` is missing from `~/.config/zellij/layouts/`, so the inner session cannot be created. |
 | A new plugin version is not picked up | The URL in `noc-host.kdl` still names the old version. |
-| `↑ vX.Y.Z` stays after upgrading | The pair was not restarted (`zellij kill-session noc`, then the start line), so the old plugin is still running. |
+| `↑ vX.Y.Z` stays after upgrading | The pair was not restarted ([end it](#start-and-stop), then the start line), so the old plugin is still running. |

@@ -1324,7 +1324,7 @@ fn session_detail_lines(app: &ZellijNoc, theme: &Theme, name: &str, on_show: boo
             lines.push(Line::plain(&format!("  {needs}"), muted));
         }
     }
-    let hint = if name == app.config.guest_session {
+    let hint = if app.sessions.len() <= 1 {
         "Enter shows it."
     } else {
         "Enter shows it; x ends it."
@@ -2132,7 +2132,7 @@ mod tests {
                 "state     on show",
                 "agents    1",
                 "  1 working",
-                "Enter shows it.",
+                "Enter shows it; x ends it."
             ]
         );
         app.move_session(-1);

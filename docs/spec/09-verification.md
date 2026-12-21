@@ -212,7 +212,7 @@ The 26 checks, in order:
 | Details | `D` opens the floating details window; `q` closes it |
 | Search | `/` lists the agents that match what is typed; `Esc` ends the search |
 | Sidebar visibility | `Alt-o` hides the sidebar; `Alt-o` shows it again |
-| Lifecycle | `Alt-d` detaches the host client; both sessions keep running; the inner client stays attached in the guest pane; starting again attaches to the running pair; ending the inner session ends the host session |
+| Lifecycle | `Alt-d` detaches the host client; both sessions keep running; the inner client stays attached in the guest pane; starting again attaches to the running pair; the host session outlives the inner session while a team's session runs and ends with the last one |
 
 Success prints `nested: all checks passed`; otherwise the script prints
 `nested: N check(s) failed` and exits 1. The behavior these checks cover is

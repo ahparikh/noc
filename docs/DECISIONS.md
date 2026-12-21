@@ -1494,3 +1494,20 @@ running command names the agent and cannot be inherited.
 **Consequence:** a background session joins a team only if the sidebar sees
 its pane within the 30 s, so one started in a session the sidebar has not
 shown stays in no team.
+
+### D-094: the host lasts while any inner session runs
+
+When the inner session has ended, the guest pane's loop attaches to a team's
+session that is still running, and it ends the host session only when there
+is none. `x` in the Teams section ends any session but the last one. This
+changes D-080, whose loop knew only the inner session.
+
+**Why:** closing the last pane of `noc` closed the window over every team
+still at work. Since D-072 `noc` is the session of the agents in no team, one
+among several, and nothing the others need. Making `noc` again whenever it
+ended was the alternative, but then quitting from inside would never end
+the pair.
+**Consequence:** `zellij kill-session noc` no longer ends the pair while a
+team's session runs. Ending it for an upgrade means ending every inner
+session, which the documented command does; that also ends team sessions
+that used to survive an upgrade with the old plugin still in them.

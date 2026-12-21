@@ -486,9 +486,24 @@ keys M-m
 wait_for 5 host_focus_is "$GUEST"
 
 if [ "$KEEP" = 0 ]; then
+	# With a team's session running beside the inner one, on show.
+	"$ROOT/e2e/fake-noc" ls | sed 's/"name":"Second agent"/"name":"Second agent","team":"auth"/' >"$TEAMS.tmp"
+	mv "$TEAMS.tmp" "$TEAMS"
+	sleep 1.5
+	open_match second
+	wait_for 10 session_has_client "$TEAM_SESSION"
+	sleep 1
+	open_match e2e
+	wait_for 10 session_has_client "$INNER"
+	sleep 1
 	z kill-session "$INNER" >/dev/null 2>&1
+	check "the host outlives the inner session while a team's session runs" \
+		wait_for 10 session_has_client "$TEAM_SESSION"
+	check "and the sidebar follows to that session" wait_for 5 sessions_mark auth
+	z kill-session "$TEAM_SESSION" >/dev/null 2>&1
+	rm -f "$TEAMS"
 	host_gone() { ! alive "$HOST"; }
-	check "ending the inner session ends the host session" wait_for 10 host_gone
+	check "ending the last inner session ends the host session" wait_for 10 host_gone
 fi
 
 echo

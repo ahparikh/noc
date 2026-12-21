@@ -1096,7 +1096,8 @@ impl State {
     /// place yet. If the session it was in is still running, the user detached
     /// from it, and one detach leaves both sessions: the host's client is
     /// detached too. If the session is gone, it ended, and the guest pane's
-    /// loop is about to show the inner session: nothing to do.
+    /// loop is about to show the inner session or another that is running, or
+    /// to end the host: nothing to do.
     fn settle_client_exit(&mut self) {
         let Some((left, at)) = self.guest.client_exit.clone() else {
             return;
@@ -1422,10 +1423,11 @@ impl State {
         due && self.permissions_granted && self.list_sessions()
     }
 
-    /// `x` in the Sessions section, confirmed: end a team's session.
+    /// `x` in the Sessions section, confirmed: end it, unless it is
+    /// the last one, with which the pair would end.
     pub fn end_session(&mut self, name: &str) {
         if !self.permissions_granted
-            || name == self.config.guest_session
+            || self.app.sessions.len() <= 1
             || !is_inner_session(&self.config.guest_session, name)
         {
             return;

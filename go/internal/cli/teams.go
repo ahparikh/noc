@@ -16,6 +16,7 @@ import (
 	"noc.local/noc/internal/config"
 	"noc.local/noc/internal/localapi"
 	"noc.local/noc/internal/proclineage"
+	"noc.local/noc/internal/provider"
 	apiv1 "noc.local/noc/pkg/api/v1"
 )
 
@@ -473,6 +474,7 @@ func runSpawn(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	defer cancelStart()
 	start := exec.CommandContext(startCtx, program, claudeSpawnArguments(strings.TrimSpace(*name), prompt, passed)...)
 	start.Dir = directory
+	start.Env = provider.PlacelessEnvironment(os.Environ())
 	output, err := start.CombinedOutput()
 	if err != nil {
 		_, _ = stderr.Write(output)

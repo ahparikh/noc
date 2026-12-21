@@ -234,7 +234,10 @@ and commands), `ZN` (the Zellij plugin).
 - **Verified by:** planned: model tests for the three orderings; view tests for the headings
 
 #### ZN-007 Opening a remote agent
-- **Behavior:** Opening a remote agent MUST run the same `noc attach <id>` in the inner session as for a local one ([08-zellij-host.md](08-zellij-host.md) ZX-028, ZX-029); `noc` routes it (NCLI-007). The plugin MUST NOT pass `--cwd` for a remote agent, because its workspace path is not a local path, and `w` on a remote agent MUST open `ssh -t <alias>` rather than a local shell. Tab naming, following and focus work as for a local agent.
+- **Behavior:** Opening a remote agent MUST run the same `noc attach <id>` in the inner session as for a local one ([08-zellij-host.md](08-zellij-host.md) ZX-028, ZX-029); `noc` routes it (NCLI-007). The plugin MUST NOT pass `--cwd` for a remote agent, because its workspace path is not a local path, and `w` on a remote agent MUST open `ssh -t <alias>` rather than a local shell. Tab naming, following and focus work as for a local agent, with these differences, which follow from the pane running `ssh` here:
+  - A frontend binding names a session and pane of the machine its hook ran on. The plugin MUST NOT use the bindings of a remote agent to find a pane or a team: `noc--auth` there is not `noc--auth` here.
+  - The pane is known by the command it was started with (`noc attach <id>`, ZX-025 rule 2). That its user moved to another agent from Claude's own list cannot be seen in the command, so such a pane is still taken for the first agent.
+  - An agent made on the remote by hand, in a pane that runs `ssh`, does not join the team of that pane's session (ZT-016), because nothing here names it. `noc spawn --team` and `noc team set` do that.
 - **Source:** not built
 - **Verified by:** planned: command-building unit tests; MANUAL: open a remote agent from the sidebar
 
@@ -256,6 +259,8 @@ Each slice is usable by itself and leaves the gates green.
 
 - How long the hub keeps the agents of a configured host that never comes back.
 - Whether a remote hub's own remotes are ever followed. As specified, no: a link reads only the agents the remote node owns.
+- How the remote `noc` and its server find the providers. A command run by `ssh` gets a short `PATH` that usually lacks `~/.local/bin` and Homebrew's directory; a server started that way runs, finds no `claude` and lists no agents (`noc doctor` there says so). Either the server is started from a login shell or `NOC_CLAUDE_BIN` and `NOC_CODEX_BIN` name them; which of these `noc nodes add` checks or sets up is not decided. Nothing else in a node needs a terminal: discovery, `ls`, `show`, `watch` over a pipe and `doctor` were run by hand with only `HOME`, `USER` and `PATH` set.
+- Whether an agent made by hand over `ssh` can be matched to its pane by its title, for ZT-016.
 - Clock differences between machines: ages are computed from the owning node's timestamps against the hub's clock.
 - Whether `group_by` should also offer workspace or repository.
 - Authorization: anyone who can SSH to a host as the user can read and drive that user's agents there, which is already true without `noc`.

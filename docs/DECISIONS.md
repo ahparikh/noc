@@ -1541,3 +1541,25 @@ pane says `noc attach` with the old one.
 `<host> · claude`. Two live agents with one name cannot be told apart in the
 agent view, and neither is found there. A `noc` older than this one stays
 in the pane as `noc attach`, and a pane it opened is still taken by that.
+
+### D-096: Claude's daemon is started from no place
+
+Every `claude` command noc runs, other than a resume in the terminal, gets
+an environment without the variables that say where it was run from: Zellij's
+session and pane, and `NOC_AGENT_ID`.
+
+**Why:** Claude starts its daemon on demand from whichever command needs it,
+and every background session inherits the daemon's environment for as long
+as it runs. Opening one agent from the sidebar gave all later sessions that
+agent's pane and ID, so a hook reported the wrong pane, and `zellij` run by
+an agent acted on that session. Starting the daemon from the host session
+instead was considered: Claude stops it when idle, the next command in any
+pane would start one again, and noc does not start provider runtimes on its
+own (INV-013). A client of a background session is only a view of it, so it
+has no use for the variables. Background sessions belong to a machine, not
+to a terminal, which is also what remote nodes assume (D-069).
+**Consequence:** a daemon that is already running keeps what it has. One
+started by `claude` typed in a pane still gets that pane's variables, so
+noc keeps ignoring what background sessions report (D-050, D-093). The
+names are Zellij's, like those the hook reads; the Go code does nothing
+else with them.

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -30,8 +31,8 @@ func NewExecCommandRunner() *ExecCommandRunner {
 	return &ExecCommandRunner{}
 }
 
-// Run executes name with args, inheriting noc's environment and working
-// directory, with no stdin. The child is killed when ctx ends.
+// Run executes name with args, with noc's working directory, its
+// environment without the caller's place (PlacelessEnvironment), and no stdin. The child is killed when ctx ends.
 func (r *ExecCommandRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	stdoutLimit, stderrLimit := r.StdoutLimit, r.StderrLimit
 	if stdoutLimit <= 0 {
@@ -44,6 +45,7 @@ func (r *ExecCommandRunner) Run(ctx context.Context, name string, args ...string
 	stderr := &cappedBuffer{limit: stderrLimit}
 
 	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = PlacelessEnvironment(os.Environ())
 	cmd.Stdin = nil
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr

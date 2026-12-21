@@ -707,6 +707,9 @@ mod tests {
         )]
         .into();
         assert!(agent_in_pane(&agents, &list, &launched, "noc", None).is_none());
+        // Seen through ssh, the pane is known by what it was started with.
+        let remote = pane("ssh -t devbox noc attach a1", "alpha");
+        assert_eq!(shown(&remote), "a1");
         // A command that only mentions agents is not the agent view.
         assert_eq!(shown(&pane("vim agents", "beta")), "a1");
     }

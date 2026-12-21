@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
 
+	"noc.local/noc/internal/provider"
 	apiv1 "noc.local/noc/pkg/api/v1"
 )
 
@@ -38,6 +40,7 @@ func ReadClaudeRoster(ctx context.Context, claudeBin string) ([]ClaudeSession, e
 	defer cancel()
 
 	command := exec.CommandContext(ctx, strings.TrimSpace(claudeBin), "agents", "--json", "--all")
+	command.Env = provider.PlacelessEnvironment(os.Environ())
 	var stdout bytes.Buffer
 	command.Stdout = &stdout
 	command.WaitDelay = time.Second

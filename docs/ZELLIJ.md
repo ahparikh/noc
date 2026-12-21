@@ -78,15 +78,13 @@ running, so it is worth an alias:
 alias znoc='zellij attach --create noc-host options --default-layout noc-host'
 ```
 
-`Alt d` detaches and leaves both sessions running. The host session ends
-when the last inner session does: `noc` and the teams' sessions (see
-[below](#keys)) are equal in this, so quitting `noc` while a
-team's session runs shows that one instead. To end the whole pair, run this
-from a plain terminal; it closes every pane in those sessions:
+`Alt d` detaches and leaves both sessions running. To end the pair, with
+every team's session and every tab in them, run `zellij kill-session noc-host`.
+Claude background sessions run on without their tabs.
 
-```sh
-zellij ls -sn | grep -E '^noc(--|$)' | xargs -n 1 zellij kill-session
-```
+The host session also ends by itself when the last inner session does.
+`noc` and the teams' sessions (see [below](#keys)) are equal in this:
+quitting `noc` while a team's session runs shows that one instead.
 
 The first time, the sidebar shows Zellij's permission prompt for the plugin.
 Answer `y`. Zellij remembers the answer for that plugin location.
@@ -269,7 +267,7 @@ pair and start it again.
 | `icons` | `unicode` | `nerd` to use Nerd Font provider icons. |
 | `poll_interval_ms` | `1000` | How often the sidebar reads `noc ls` on a timer. It also reads it whenever the registry reports a change, so this is the backup. Clamped to 250..60000. |
 | `home_theme`, `away_theme` | unset | Optional pair, see below. |
-| `pane_titles` | `show` | What the frames of the inner session's panes say. `name` (the shipped setting) names each pane for its machine and what runs in it: `ohm-2 · claude` for an agent, `ohm-2 · vim` for a pane started with a command, `ohm-2 · zsh` for a shell. `hide` blanks the title, which leaves a small gap in the border. `show` leaves the titles programs set. With `name` or `hide`, a title a program sets later is not shown. |
+| `pane_titles` | `show` | What the frames of the inner session's panes say. `name` (the shipped setting) names each pane for its machine and what runs in it: `ohm-2 · claude` for an agent, `ohm-2 · vim` for a pane started with a command, `ohm-2 · zsh` for a shell. `hide` blanks the title, which leaves a small gap in the border. `show` leaves the titles programs set. With `name` or `hide`, a title a program sets later is not shown, except while Claude is in its agent view (`←` in an attached session): that pane shows Claude's title, which tells you and the sidebar which agent it is on. |
 | `inner_mode` | `normal` | `locked` (the shipped setting) starts each new inner session in Zellij's locked mode, so an agent gets every key until you unlock with `Ctrl g`. Unlocked, you can still type. `normal` starts them unlocked. |
 | `group_by` | `status` | How the list is grouped when the sidebar starts: `status` (Blocked, Working, Review, Quiet) or `team` (one group per team). `v` switches while it runs. |
 | `colors` | built-in | The sidebar's colours: by default a fixed dark palette (blue header, red Blocked, yellow Working, teal Review, grey Quiet). `zellij` follows your Zellij theme instead; use it on a light terminal. |

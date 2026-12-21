@@ -5,6 +5,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"syscall"
 )
@@ -14,6 +15,17 @@ import (
 func configureBackgroundCommand(cmd *exec.Cmd) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	return nil
+}
+
+// replaceProcess turns this process into the program. It returns only when
+// that fails.
+func replaceProcess(program string, arguments []string, directory string, environment []string) error {
+	if directory != "" {
+		if err := os.Chdir(directory); err != nil {
+			return err
+		}
+	}
+	return syscall.Exec(program, append([]string{program}, arguments...), environment)
 }
 
 // processIsAlive probes pid with signal 0. EPERM means the process exists but

@@ -324,3 +324,40 @@ func TestStartupNotifierProtocol(t *testing.T) {
 	}
 	_ = context.Background
 }
+
+// On the terminal's own streams `noc attach` becomes the provider, so the
+// terminal's process is the provider's and not noc's.
+func TestAttachBecomesTheProvider(t *testing.T) {
+	dir := isolate(t)
+	startServer(t)
+	cwd := filepath.Join(dir, "work")
+	if err := os.MkdirAll(cwd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fake := filepath.Join(dir, "fake-codex")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\necho \"$$ $PWD $NOC_AGENT_ID $*\"\nexit 7\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NOC_CODEX_BIN", fake)
+	ingest(t, "codex", `{"session_id":"thread-exec","hook_event_name":"UserPromptSubmit","cwd":"`+cwd+`","prompt":"hi"}`)
+	var id string
+	waitFor(t, "codex agent", func() bool {
+		for _, agent := range listAgents(t).Agents {
+			if agent.NativeSessionID == "thread-exec" {
+				id = agent.ID
+			}
+		}
+		return id != ""
+	})
+	cmd := nocCommand("attach", id)
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	err := cmd.Run()
+	if code := cmd.ProcessState.ExitCode(); code != 7 {
+		t.Fatalf("attach = %d (%v), want the provider's 7", code, err)
+	}
+	want := fmt.Sprintf("%d ", cmd.Process.Pid)
+	if got := stdout.String(); !strings.HasPrefix(got, want) || !strings.Contains(got, "/work "+id+" ") {
+		t.Fatalf("provider said %q, want it to be process %s in the workspace", got, want)
+	}
+}

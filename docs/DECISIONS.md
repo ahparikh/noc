@@ -1485,8 +1485,10 @@ runs `claude attach <id>` for it. The binding its hooks report is not used,
 and no Claude agent is put in a team before its kind is known. This corrects
 D-088, which used the binding for every agent.
 
-**Why:** `claude` typed in a pane can start a background session, whose hooks
-report the pane Claude's daemon was first started from (D-050). The registry
+**Why:** `claude --bg` and then `claude attach`, typed in a pane or run by a
+shell function, makes a background session, whose hooks report the pane
+Claude's daemon was first started from (D-050). (`claude` alone runs in its
+pane and reports that one.) The registry
 clears that binding only when reconciliation has said the agent is a
 background session, up to a few seconds after the first hook, and the sidebar
 had by then put the agent in the team of the daemon's pane. The pane's
@@ -1507,7 +1509,35 @@ still at work. Since D-072 `noc` is the session of the agents in no team, one
 among several, and nothing the others need. Making `noc` again whenever it
 ended was the alternative, but then quitting from inside would never end
 the pair.
+Ending the host is then the one way to end everything, so the loop ends the
+inner sessions when the host session is killed: before, they lived on out
+of sight, with the old plugin in them after an upgrade.
 **Consequence:** `zellij kill-session noc` no longer ends the pair while a
-team's session runs. Ending it for an upgrade means ending every inner
-session, which the documented command does; that also ends team sessions
-that used to survive an upgrade with the old plugin still in them.
+team's session runs; `zellij kill-session noc-host` does. The loop cannot tell
+a host session that was killed from one whose Zellij server crashed, and
+ends the inner sessions after both. Claude background sessions outlive
+them; an agent running in a pane of its own does not.
+
+### D-095: Enter goes by what a pane shows, not by what it was opened for
+
+A pane holds the agent that is in it now: the one its running command names,
+or, when that is Claude's agent view (`claude agents`), the one its title
+names. Only a pane that says neither is taken by the command it was started
+with or by what the panel remembers. `noc attach` replaces itself with the
+provider, so that the running command is the provider's. A pane in the
+agent view keeps its own title. A pane left on Claude's list is replaced
+when its agent is opened again. An agent that is gone stands for the live
+agent with the same Claude job.
+
+**Why:** `Enter` opened a second tab for an agent that was already on screen,
+and went to the wrong tab for another. Two things make a pane and its start
+command part (seen with Claude Code 2.1.353). `←` in an attached session
+goes to Claude's list, from which any agent can be opened in the same
+pane; the client then calls itself `claude agents`, whichever it shows, and
+only the terminal title names the agent. And `/clear` keeps the job but
+gives it a new session ID, which is a new agent in the registry, while the
+pane says `noc attach` with the old one.
+**Consequence:** such a pane's frame shows Claude's title in place of
+`<host> · claude`. Two live agents with one name cannot be told apart in the
+agent view, and neither is found there. A `noc` older than this one stays
+in the pane as `noc attach`, and a pane it opened is still taken by that.

@@ -504,6 +504,11 @@ if [ "$KEEP" = 0 ]; then
 	rm -f "$TEAMS"
 	host_gone() { ! alive "$HOST"; }
 	check "ending the last inner session ends the host session" wait_for 10 host_gone
+	start_again
+	wait_for 30 session_has_client "$INNER"
+	z kill-session "$HOST" >/dev/null 2>&1
+	inner_gone() { ! alive "$INNER"; }
+	check "ending the host session ends every inner session" wait_for 10 inner_gone
 fi
 
 echo

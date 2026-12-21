@@ -159,8 +159,8 @@ plugin: press `Alt m` to move to it and answer `y`.
 
 In the sidebar: `j`/`k` move, `Enter` opens the agent in a tab of your
 session, `/` searches, `n` renames, `x` stops, `r` respawns, `u` checks for a newer
-release, `?` lists every key. The host
-session ends when the last of your sessions (`noc` and the teams') does.
+release, `?` lists every key. To end
+everything, run `zellij kill-session noc-host`.
 
 ### Upgrade the plugin
 
@@ -173,7 +173,7 @@ To upgrade, run the setup script again and restart the pair:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ahparikh/noc/main/zellij/install-config.sh | bash
-zellij ls -sn | grep -E '^noc(--|$)' | xargs -n 1 zellij kill-session
+zellij kill-session noc-host
 ```
 
 It installs the latest release's layouts, which load the latest plugin, and

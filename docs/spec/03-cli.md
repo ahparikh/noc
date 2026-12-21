@@ -964,12 +964,12 @@ After a plan is chosen (rows 4, 7–9, 11, 12) the common tail applies: executab
 - **Verified by:** `go/internal/attach/claude_roster_test.go` TestBackgroundJobForFindsTheRestoredJob; `go/internal/cli/run_test.go` TestAttachClaudeDecisionTable (row 8 and its no-job failure)
 
 #### ATT-012 Attach execution
-- **Behavior:** The CLI MUST run the final plan as a child with the resolved program and `plan.Arguments`, stdin/stdout/stderr connected to the CLI's own streams, cwd = plan directory, environment = CLI environment with `NOC_AGENT_ID=<agent id>`, killed if the CLI context is cancelled. It does not `exec(2)`-replace itself.
-- **Source:** `go/internal/cli/run.go` (runAttach); `go/internal/cli/server_lifecycle.go` (replaceEnvironmentValue)
-- **Verified by:** `go/internal/cli/run_test.go` TestAttachCodexRunsResume, TestAttachClaudeDecisionTable (cwd, `NOC_AGENT_ID`, arguments)
+- **Behavior:** The CLI MUST run the final plan with the resolved program and `plan.Arguments`, cwd = plan directory, environment = CLI environment with `NOC_AGENT_ID=<agent id>`. When its streams are the process's own stdin, stdout and stderr it MUST replace itself with the program (`execve`), so that the terminal's process is the provider and its command line is what a frontend reads (D-095). When that fails, or the caller gave other streams (tests), it runs the program as a child connected to them, killed if the CLI context is cancelled.
+- **Source:** `go/internal/cli/run.go` (runAttach); `go/internal/cli/server_process_unix.go` (replaceProcess); `go/internal/cli/server_lifecycle.go` (replaceEnvironmentValue)
+- **Verified by:** `go/internal/cli/server_lifecycle_unix_test.go` TestAttachBecomesTheProvider (process, cwd, exit status); `go/internal/cli/run_test.go` TestAttachCodexRunsResume, TestAttachClaudeDecisionTable (cwd, `NOC_AGENT_ID`, arguments)
 
 #### ATT-013 Attach exit status
-- **Behavior:** Child success → exit 0. Child exited with code N ≥ 0 → exit N (no message). Child killed by a signal (`ExitCode() == -1`) and CLI context cancelled → exit 130. Otherwise (start failure, or signal death without cancellation) → `noc: attach <provider> agent: <err>`, exit 1.
+- **Behavior:** When the CLI replaced itself (ATT-012) the exit status is the program's own. Otherwise: child success → exit 0. Child exited with code N ≥ 0 → exit N (no message). Child killed by a signal (`ExitCode() == -1`) and CLI context cancelled → exit 130. Otherwise (start failure, or signal death without cancellation) → `noc: attach <provider> agent: <err>`, exit 1.
 - **Source:** `go/internal/cli/run.go` (runAttach)
 - **Verified by:** `go/internal/cli/run_test.go` TestAttachCodexRunsResume, TestAttachClaudeDecisionTable (child exit 7 → 7); 130 and signal death UNTESTED.
 

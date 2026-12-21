@@ -1104,6 +1104,13 @@ func runAttach(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		plan = attach.Plan{Program: plan.Program, Arguments: []string{"attach", job}, Directory: plan.Directory, Mode: attach.ModeAttach}
 	}
 
+	// On the CLI's own streams the provider takes this process's place, so
+	// that whoever looks at the terminal sees the provider running in it, and
+	// not `noc attach <id>` when it shows something else by now. When that
+	// cannot be done, and for a caller with streams of its own, it is a child.
+	if stdin == os.Stdin && stdout == os.Stdout && stderr == os.Stderr && ctx.Err() == nil {
+		_ = replaceProcess(program, plan.Arguments, plan.Directory, environment)
+	}
 	child := exec.CommandContext(ctx, program, plan.Arguments...)
 	child.Dir = plan.Directory
 	child.Env = environment

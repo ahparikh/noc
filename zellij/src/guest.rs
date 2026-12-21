@@ -8,8 +8,8 @@
 use crate::app::{is_plain_name, Config, PaneTitles};
 use crate::model::{parse_terminal_pane_id, Agent};
 use crate::panes::{
-    agent_named_by_pane_command, compact_error, is_default_tab_name, manifest_panes, LaunchedPane,
-    ScanPane,
+    compact_error, in_agent_view, is_default_tab_name, manifest_panes, shown_in_pane, LaunchedPane,
+    ScanPane, Shown,
 };
 use crate::{ctx, now_secs, State, KEY, PIPE_GUEST, PIPE_RELAY};
 use serde::{Deserialize, Serialize};
@@ -461,8 +461,10 @@ pub fn close_tab_args(tab: u32) -> Vec<String> {
 
 /// The session an agent opens in: a session that already holds a live pane of
 /// it (the one on show first), and otherwise its team's session.
+#[allow(clippy::too_many_arguments)]
 pub fn agent_session(
     agent: &Agent,
+    agents: &[Agent],
     guest: &str,
     session: &str,
     snapshot: Option<&GuestSnapshot>,
@@ -470,14 +472,16 @@ pub fn agent_session(
     sessions: &BTreeMap<String, InnerSession>,
     noc_bin: &str,
 ) -> String {
-    if snapshot.is_some_and(|s| guest_agent_pane(agent, s, launched, session, noc_bin).is_some()) {
+    if snapshot
+        .is_some_and(|s| guest_agent_pane(agent, agents, s, launched, session, noc_bin).is_some())
+    {
         return session.to_string();
     }
     sessions
         .iter()
         .find(|(name, other)| {
             other.snapshot.as_ref().is_some_and(|s| {
-                guest_agent_pane(agent, s, &other.launched, name, noc_bin).is_some()
+                guest_agent_pane(agent, agents, s, &other.launched, name, noc_bin).is_some()
             })
         })
         .map(|(name, _)| name.clone())
@@ -714,8 +718,12 @@ pub fn title_renames(
 
 /// A pane's name: the machine, then what runs in it. For an agent that is
 /// its provider; for a pane started with a command, the command's name;
-/// otherwise the shell.
+/// otherwise the shell. A pane in Claude's agent view gets no name and shows
+/// its own title: only that says which agent it is on.
 pub fn pane_name(pane: &ScanPane, agent: Option<&Agent>, host: &str, shell: &str) -> String {
+    if in_agent_view(pane) {
+        return String::new();
+    }
     let what = match agent {
         Some(agent) => agent.provider_label(),
         None => pane
@@ -766,25 +774,37 @@ pub fn agent_cwd(agent: &Agent) -> Option<String> {
     (!path.is_empty()).then(|| path.to_string())
 }
 
-/// An agent's live pane in the inner session: launched pane, a command that
-/// names it, then a binding to exactly that session.
+/// An agent's live pane in the inner session: the pane the panel opened for
+/// it, a pane that shows it, then a binding to exactly that session. A pane
+/// that is known to show something else is never it.
 pub fn guest_agent_pane(
     agent: &Agent,
+    agents: &[Agent],
     snapshot: &GuestSnapshot,
     launched: &BTreeMap<String, LaunchedPane>,
     guest_session: &str,
     noc_bin: &str,
 ) -> Option<u32> {
+    let shown = |p: &ScanPane| match shown_in_pane(agents, p, noc_bin) {
+        Shown::Agent(shown) => Some(shown.id == agent.id),
+        Shown::AgentView => Some(false),
+        Shown::Unknown => None,
+    };
+    let free = |id: u32| {
+        snapshot
+            .panes
+            .iter()
+            .any(|p| p.id == id && !p.exited && shown(p) != Some(false))
+    };
     if let Some(l) = launched.get(&agent.id) {
-        if snapshot.panes.iter().any(|p| p.id == l.id && !p.exited) {
+        if free(l.id) {
             return Some(l.id);
         }
     }
-    let one = std::slice::from_ref(agent);
     if let Some(pane) = snapshot
         .panes
         .iter()
-        .find(|p| !p.exited && agent_named_by_pane_command(one, p, noc_bin).is_some())
+        .find(|p| !p.exited && shown(p) == Some(true))
     {
         return Some(pane.id);
     }
@@ -793,12 +813,30 @@ pub fn guest_agent_pane(
             return None;
         }
         let id = parse_terminal_pane_id(&b.pane_id)?;
-        snapshot
-            .panes
-            .iter()
-            .any(|p| p.id == id && !p.exited)
-            .then_some(id)
+        free(id).then_some(id)
     })
+}
+
+/// A pane opened for `agent` whose client was taken back to Claude's list:
+/// it shows no agent, so the agent is opened in its place.
+pub fn left_pane(
+    agent: &Agent,
+    agents: &[Agent],
+    snapshot: &GuestSnapshot,
+    noc_bin: &str,
+) -> Option<u32> {
+    snapshot
+        .panes
+        .iter()
+        .find(|p| {
+            !p.exited
+                && matches!(shown_in_pane(agents, p, noc_bin), Shown::AgentView)
+                && p.terminal_command.as_deref().is_some_and(|command| {
+                    crate::panes::agent_named_by_command(agents, command, noc_bin)
+                        .is_some_and(|a| a.id == agent.id)
+                })
+        })
+        .map(|p| p.id)
 }
 
 fn strings(args: &[&str]) -> Vec<String> {
@@ -849,24 +887,33 @@ pub fn run_pane_args(
 }
 
 /// The pane of the inner session that holds `agent`, live or exited: the
-/// pane the panel opened for it, or one whose command attaches to it. Used
-/// after a respawn, when the old client may have exited.
+/// pane the panel opened for it, or one that shows it or did until it
+/// exited. Used after a respawn, when the old client may have exited.
 pub fn respawned_agent_pane(
     agent: &Agent,
+    agents: &[Agent],
     snapshot: &GuestSnapshot,
     launched: &BTreeMap<String, LaunchedPane>,
     noc_bin: &str,
 ) -> Option<u32> {
+    let shown = |p: &ScanPane| match shown_in_pane(agents, p, noc_bin) {
+        Shown::Agent(shown) => Some(shown.id == agent.id),
+        Shown::AgentView => Some(false),
+        Shown::Unknown => None,
+    };
     if let Some(l) = launched.get(&agent.id) {
-        if snapshot.panes.iter().any(|p| p.id == l.id) {
+        if snapshot
+            .panes
+            .iter()
+            .any(|p| p.id == l.id && shown(p) != Some(false))
+        {
             return Some(l.id);
         }
     }
-    let one = std::slice::from_ref(agent);
     snapshot
         .panes
         .iter()
-        .find(|p| agent_named_by_pane_command(one, p, noc_bin).is_some())
+        .find(|p| shown(p) == Some(true))
         .map(|p| p.id)
 }
 
@@ -888,6 +935,7 @@ pub enum PaneMove {
 /// agent: a Claude background session, or a pane whose client has exited.
 pub fn agent_move(
     agent: &Agent,
+    agents: &[Agent],
     team: &str,
     guest: &str,
     sessions: &[(&str, &GuestSnapshot, &BTreeMap<String, LaunchedPane>)],
@@ -895,7 +943,7 @@ pub fn agent_move(
 ) -> PaneMove {
     let target = team_session(guest, team);
     for (session, snapshot, launched) in sessions {
-        let Some(pane) = respawned_agent_pane(agent, snapshot, launched, noc_bin) else {
+        let Some(pane) = respawned_agent_pane(agent, agents, snapshot, launched, noc_bin) else {
             continue;
         };
         if *session == target {
@@ -1474,8 +1522,12 @@ impl State {
         if self.config.pane_titles != PaneTitles::Show {
             restore_titles(&mut snapshot, &mut self.guest.titles);
             let renames = match (&self.config.pane_titles, &self.guest.host) {
-                (PaneTitles::Hide, _) => title_renames(&snapshot, &mut self.guest.titles, |_| {
-                    BLANK_TITLE.to_string()
+                (PaneTitles::Hide, _) => title_renames(&snapshot, &mut self.guest.titles, |pane| {
+                    if in_agent_view(pane) {
+                        String::new()
+                    } else {
+                        BLANK_TITLE.to_string()
+                    }
                 }),
                 (PaneTitles::Name, Some((host, shell))) => {
                     let agents = &self.app.agents;
@@ -1644,13 +1696,14 @@ impl State {
         self.guest.last_watch = None;
         if exit != Some(0) && context.contains_key(KEY_REOPEN) {
             // The old pane closed with its client before it could be
-            // replaced: open the agent as Enter does.
+            // replaced: open the agent as Enter does, in a tab if it must be,
+            // so that a pane that cannot be replaced is not tried again.
             let agent = context
                 .get(KEY_GUEST_AGENT)
                 .and_then(|id| self.app.agents.iter().find(|a| &a.id == id))
                 .cloned();
             if let Some(agent) = agent {
-                self.guest_open_agent(&agent);
+                self.open_agent(&agent, false);
                 return true;
             }
         }
@@ -1743,8 +1796,15 @@ impl State {
     }
 
     pub fn guest_open_agent(&mut self, agent: &Agent) {
+        self.open_agent(agent, true);
+    }
+
+    /// `replace`: a pane that was opened for the agent and shows Claude's list
+    /// now is replaced; otherwise the agent gets a new tab.
+    fn open_agent(&mut self, agent: &Agent, replace: bool) {
         let target = agent_session(
             agent,
+            &self.app.agents,
             &self.config.guest_session,
             &self.guest.session,
             self.guest.snapshot.as_ref(),
@@ -1762,7 +1822,14 @@ impl State {
         }
         let guest = self.guest.session.clone();
         let found = self.guest.snapshot.as_ref().and_then(|s| {
-            guest_agent_pane(agent, s, &self.guest.launched, &guest, &self.config.noc_bin)
+            guest_agent_pane(
+                agent,
+                &self.app.agents,
+                s,
+                &self.guest.launched,
+                &guest,
+                &self.config.noc_bin,
+            )
         });
         if let Some(id) = found {
             self.guest_run(focus_pane_args(id), None);
@@ -1777,6 +1844,16 @@ impl State {
             self.app.set_notice(format!(
                 "already open in Zellij session {other:?}; press p to open a second copy here"
             ));
+            return;
+        }
+        let left = self
+            .guest
+            .snapshot
+            .as_ref()
+            .filter(|_| replace)
+            .and_then(|s| left_pane(agent, &self.app.agents, s, &self.config.noc_bin));
+        if let Some(pane) = left {
+            self.replace_pane(pane, agent);
             return;
         }
         let args = new_tab_args(
@@ -1811,6 +1888,7 @@ impl State {
         }
         let verdict = agent_move(
             &agent,
+            &self.app.agents,
             team,
             &self.config.guest_session,
             &sessions,
@@ -1869,16 +1947,28 @@ impl State {
             None
         } else {
             self.guest.snapshot.as_ref().and_then(|s| {
-                respawned_agent_pane(&agent, s, &self.guest.launched, &self.config.noc_bin)
+                respawned_agent_pane(
+                    &agent,
+                    &self.app.agents,
+                    s,
+                    &self.guest.launched,
+                    &self.config.noc_bin,
+                )
             })
         };
         let Some(pane) = pane else {
             self.guest_open_agent(&agent);
             return;
         };
+        self.replace_pane(pane, &agent);
+    }
+
+    /// Put a new client of the agent in place of a pane of the session on
+    /// show, and give it the keyboard.
+    fn replace_pane(&mut self, pane: u32, agent: &Agent) {
         let args = replace_pane_args(
             pane,
-            agent_cwd(&agent).as_deref(),
+            agent_cwd(agent).as_deref(),
             &self.config.noc_bin,
             &agent.id,
         );
@@ -2252,7 +2342,7 @@ mod tests {
             [(10, "By hand".to_string())]
         );
         assert_eq!(
-            guest_agent_pane(&native[0], &by_hand, &launched, "inner", "noc"),
+            guest_agent_pane(&native[0], &native, &by_hand, &launched, "inner", "noc"),
             Some(0)
         );
 
@@ -2518,6 +2608,7 @@ mod tests {
         let agent = |json: &str| parse_agent(json).unwrap();
         let teamed = agent(r#"{"id":"a1","team":"auth"}"#);
         let alone = agent(r#"{"id":"a2"}"#);
+        let everyone = [teamed.clone(), alone.clone()];
         let holding = |id: &str| GuestSnapshot {
             session: String::new(),
             clients: 1,
@@ -2530,7 +2621,9 @@ mod tests {
         };
         let none = BTreeMap::new();
         let session = |agent: &Agent, on_show: &str, snapshot: Option<&GuestSnapshot>, sessions| {
-            agent_session(agent, "noc", on_show, snapshot, &none, sessions, "noc")
+            agent_session(
+                agent, &everyone, "noc", on_show, snapshot, &none, sessions, "noc",
+            )
         };
         let no_sessions = BTreeMap::new();
         // Not open anywhere: the team's session, or the inner session.
@@ -2626,7 +2719,7 @@ mod tests {
 
     #[test]
     fn a_background_agent_joins_the_team_of_the_pane_that_shows_it() {
-        // The registry's row for a session typed as `claude` in noc--auth,
+        // The registry's row for a session made with `claude --bg` in noc--auth,
         // whose daemon was started from a pane of noc--web.
         let agent = |kind: &str, bound: bool| {
             let bindings = if bound {
@@ -2705,10 +2798,14 @@ mod tests {
             panes,
         };
         let none = BTreeMap::new();
+        let one = std::slice::from_ref(&agent);
         // The old client exited with the session it was attached to: its
         // pane is still the agent's.
         let exited = snapshot(vec![pane(2, "zsh", false), pane(5, "noc attach a1", true)]);
-        assert_eq!(respawned_agent_pane(&agent, &exited, &none, "noc"), Some(5));
+        assert_eq!(
+            respawned_agent_pane(&agent, one, &exited, &none, "noc"),
+            Some(5)
+        );
         // A pane the panel opened for it, whatever it runs now.
         let launched: BTreeMap<String, LaunchedPane> = [(
             "a1".to_string(),
@@ -2719,12 +2816,15 @@ mod tests {
         )]
         .into();
         assert_eq!(
-            respawned_agent_pane(&agent, &exited, &launched, "noc"),
+            respawned_agent_pane(&agent, one, &exited, &launched, "noc"),
             Some(2)
         );
         // Not open here.
         let elsewhere = snapshot(vec![pane(2, "noc attach a2", false)]);
-        assert_eq!(respawned_agent_pane(&agent, &elsewhere, &none, "noc"), None);
+        assert_eq!(
+            respawned_agent_pane(&agent, one, &elsewhere, &none, "noc"),
+            None
+        );
 
         assert_eq!(
             replace_pane_args(5, Some("/w"), "/bin/noc", "a1"),
@@ -2776,7 +2876,14 @@ mod tests {
         let auth = holding("noc--auth", "noc attach a1", false);
         let moved = |agent: &Agent, team: &str, sessions: &[(&str, &GuestSnapshot)]| {
             let sessions: Vec<_> = sessions.iter().map(|(n, s)| (*n, *s, &none)).collect();
-            agent_move(agent, team, "noc", &sessions, "noc")
+            agent_move(
+                agent,
+                std::slice::from_ref(agent),
+                team,
+                "noc",
+                &sessions,
+                "noc",
+            )
         };
         // Into a team: its pane in the inner session moves to the team's.
         assert_eq!(
@@ -2926,16 +3033,37 @@ mod tests {
         )]
         .into();
         assert_eq!(
-            guest_agent_pane(&a1, &snapshot, &BTreeMap::new(), "inner", "noc"),
+            guest_agent_pane(
+                &a1,
+                std::slice::from_ref(&a1),
+                &snapshot,
+                &BTreeMap::new(),
+                "inner",
+                "noc"
+            ),
             Some(4)
         );
         assert_eq!(
-            guest_agent_pane(&a2, &snapshot, &launched, "inner", "noc"),
+            guest_agent_pane(
+                &a2,
+                std::slice::from_ref(&a2),
+                &snapshot,
+                &launched,
+                "inner",
+                "noc"
+            ),
             Some(3)
         );
         // a2's attach pane exited and nothing else names it.
         assert_eq!(
-            guest_agent_pane(&a2, &snapshot, &BTreeMap::new(), "inner", "noc"),
+            guest_agent_pane(
+                &a2,
+                std::slice::from_ref(&a2),
+                &snapshot,
+                &BTreeMap::new(),
+                "inner",
+                "noc"
+            ),
             None
         );
         // Bindings count only for exactly the inner session.
@@ -2947,9 +3075,62 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            guest_agent_pane(&bound, &snapshot, &BTreeMap::new(), "inner", "noc"),
+            guest_agent_pane(
+                &bound,
+                std::slice::from_ref(&bound),
+                &snapshot,
+                &BTreeMap::new(),
+                "inner",
+                "noc"
+            ),
             Some(4)
         );
+    }
+
+    #[test]
+    fn enter_finds_the_pane_an_agent_is_shown_in_and_not_the_one_it_left() {
+        let agent = |id: &str, name: &str, job: &str| {
+            parse_agent(&format!(
+                r#"{{"id":"{id}","provider":"claude","name":"{name}","native_short_id":"{job}","live_state":"live"}}"#
+            ))
+            .unwrap()
+        };
+        let agents = [
+            agent("a1", "alpha", "26992ce8"),
+            agent("a2", "beta", "c97f31e2"),
+        ];
+        let showing = |title: &str| GuestSnapshot {
+            panes: vec![ScanPane {
+                id: 7,
+                title: title.to_string(),
+                terminal_command: Some("noc attach a1".to_string()),
+                pane_command: Some("claude agents".to_string()),
+                ..ScanPane::default()
+            }],
+            ..GuestSnapshot::default()
+        };
+        let launched: BTreeMap<String, LaunchedPane> = [(
+            "a1".to_string(),
+            LaunchedPane {
+                id: 7,
+                observed: true,
+            },
+        )]
+        .into();
+        let find = |i: usize, s: &GuestSnapshot| {
+            guest_agent_pane(&agents[i], &agents, s, &launched, "noc", "noc")
+        };
+        let left = |i: usize, s: &GuestSnapshot| left_pane(&agents[i], &agents, s, "noc");
+        // alpha's pane was taken to beta: it is beta's now, and alpha has none.
+        let beta = showing("beta");
+        assert_eq!((find(0, &beta), find(1, &beta)), (None, Some(7)));
+        assert_eq!((left(0, &beta), left(1, &beta)), (None, None));
+        // On Claude's list it is nobody's, and alpha is opened in its place.
+        let list = showing("2 completed \u{b7} claude agents");
+        assert_eq!((find(0, &list), find(1, &list)), (None, None));
+        assert_eq!((left(0, &list), left(1, &list)), (Some(7), None));
+        // Such a pane is left its own title, which is what tells.
+        assert_eq!(pane_name(&beta.panes[0], None, "ohm-2", "zsh"), "");
     }
 
     #[test]

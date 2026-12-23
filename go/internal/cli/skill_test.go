@@ -113,7 +113,7 @@ func TestSkillNamesOnlyCommandsThatExist(t *testing.T) {
 	}
 	for _, command := range []string{
 		"noc whoami --json", "noc ls --json --all --team", "noc teams", "noc search --json", "noc show --json",
-		"noc spawn --team", "noc team set", "noc team clear", "noc team lead", "noc rename",
+		"noc spawn --team", "noc attach", "noc team set", "noc team clear", "noc team lead", "noc rename",
 	} {
 		if !strings.Contains(text, command) {
 			t.Errorf("the skill does not mention %q", command)

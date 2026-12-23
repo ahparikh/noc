@@ -1196,10 +1196,12 @@ the session runs without a team or parent.
 and Codex, into each provider's personal skills directory. It teaches an
 agent how to learn which agent it is (`noc whoami`), which team it is on
 and who else is in it, how to find another agent by what it is working on,
-and how to start a worker. It says plainly that `noc` carries no messages:
-an agent finds whom to address through `noc` and reaches them by its
-provider's own means. The skill grows as messaging and other features
-arrive.
+how to start a worker, how to work in a team, and how to open agents,
+shells and commands in the pair's Zellij sessions. It says plainly that
+`noc` carries no messages: an agent finds whom to address through `noc`
+(another team through its lead) and reaches them by its provider's own
+means, Claude Code's `ListAgents` and `SendMessage`. The skill grows as
+messaging and other features arrive.
 
 The file carries a marker. `noc setup skill` replaces a file that has it
 and never writes or removes one that does not.
@@ -1209,7 +1211,9 @@ session profiles (D-005). Finding the right agent is what a registry can
 offer before it can deliver anything, and delivery across machines needs
 its own design. The skill is a separate step from `noc setup`, so that
 adding hooks never changes what an agent is told.
-**Consequence:** the skill is advisory. It never replaces reconciliation or
+**Consequence:** the skill is advisory, and is the one place the binary
+names Zellij: as text for an agent, like a page of documentation, while the
+Go code still does nothing with Zellij. It never replaces reconciliation or
 provider permission boundaries. An upgrade of `noc` needs
 `noc setup skill` run again to refresh the text, and
 `noc setup skill --check` says when it is out of date.

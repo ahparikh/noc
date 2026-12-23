@@ -455,8 +455,9 @@ pub struct ZellijNoc {
     pub new_agent: Option<crate::spawn::NewAgent>,
     /// Where every agent works, from the last snapshot of the whole list.
     pub places: Vec<crate::spawn::Place>,
-    /// Why the last agent asked for did not start; told in the status box.
-    pub spawn_problem: Option<String>,
+    /// Why the last agent asked for did not start, or the last thing asked
+    /// of the inner session failed, in full; told in the status box.
+    pub action_problem: Option<String>,
     /// The session the user was asked whether to end.
     pub pending_end: Option<String>,
     /// The running inner sessions: the teams' by team name, then the inner
@@ -534,7 +535,7 @@ impl ZellijNoc {
             pending_team: None,
             new_agent: None,
             places: Vec::new(),
-            spawn_problem: None,
+            action_problem: None,
             pending_end: None,
             sessions: Vec::new(),
             session_index: 0,
@@ -1227,7 +1228,7 @@ impl ZellijNoc {
     pub fn close_info(&mut self) -> bool {
         let open = std::mem::take(&mut self.show_info);
         if open {
-            self.spawn_problem = None;
+            self.action_problem = None;
         }
         open
     }

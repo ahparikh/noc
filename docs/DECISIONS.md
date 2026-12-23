@@ -1592,3 +1592,18 @@ agents are forgotten. A team with no agents offers only the others' places.
 `claude rm` says it deletes the worktree when that is safe, but Claude
 2.1.353 left it every time this was tried, so worktrees add up until the
 user or the agent deletes them.
+
+### D-098: a pane that is gone is forgotten, and the agent gets a new tab
+
+When `Enter` focuses an agent's pane, or a respawn replaces it, and Zellij
+says the pane is not there, the sidebar forgets that pane and opens the
+agent in a new tab. When any command in the inner session fails, its
+message goes to the status box in full, and the notice says to press `i`.
+
+**Why:** the sidebar acts on its last snapshot of the session, and a pane
+can close in between: its client ended, or a respawn ended it a second
+before it returned. Looking again in the same snapshot found the same
+closed pane, so nothing opened, and the one-line notice cut Zellij's
+message off before it said which pane.
+**Consequence:** the new tab is at the end of the tab bar, not where the
+closed one was.

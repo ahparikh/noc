@@ -519,7 +519,7 @@ fn problems(app: &ZellijNoc) -> Vec<&String> {
     app.config_problem
         .iter()
         .chain(app.guest_problem.iter())
-        .chain(app.spawn_problem.iter())
+        .chain(app.action_problem.iter())
         .collect()
 }
 
@@ -2760,6 +2760,26 @@ mod tests {
         app.apply_snapshot(list, Transport::Poll);
         let text = plain(&render(&mut app, &Theme::default(), 40, 38));
         assert_eq!(header(&text), "6 agents");
+    }
+
+    #[test]
+    fn a_failed_zellij_command_is_told_in_full_in_the_status_box() {
+        let mut app = app_with("[]");
+        app.action_problem = Some(
+            "the inner Zellij session did not open it: Pane with id Terminal(7) not found".into(),
+        );
+        assert_eq!(
+            info(&mut app, 16, 38)[1..4],
+            [
+                "! the inner Zellij session did not",
+                "  open it: Pane with id",
+                "  Terminal(7) not found",
+            ]
+        );
+        // Closing the box forgets it.
+        app.show_info = true;
+        app.toggle_info();
+        assert!(app.action_problem.is_none());
     }
 
     #[test]

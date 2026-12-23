@@ -129,7 +129,7 @@ impl ZellijNoc {
         self.close_help();
         self.close_info();
         self.notice = None;
-        self.spawn_problem = None;
+        self.action_problem = None;
         self.new_agent = Some(NewAgent {
             choices: choices(&self.places, &team),
             team,
@@ -270,7 +270,7 @@ impl State {
         } else {
             let detail = compact_error(&String::from_utf8_lossy(stderr));
             self.app.set_notice("could not start it; i says why");
-            self.app.spawn_problem = Some(if detail.is_empty() {
+            self.app.action_problem = Some(if detail.is_empty() {
                 "noc spawn failed".to_string()
             } else {
                 detail

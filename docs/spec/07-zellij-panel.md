@@ -758,7 +758,9 @@ Public API fields that are not modelled are silently ignored, e.g.
      (ZR-003).
   2. Each problem, settings first, as `! {problem}` (`warn`), wrapped with
      continuation lines indented two columns. The last is why an agent did
-     not start (ZK-040), which closing the box forgets.
+     not start (ZK-040), or why the last command run in the inner session
+     failed ([08-zellij-host.md](08-zellij-host.md) ZX-031), which closing
+     the box forgets.
   3. With no newer release recorded: `version v{own version}` (muted). With
      one: `↑ vX.Y.Z is available` (attention, bold), `  this is v{own
      version}` (muted), and `set the new version in the plugin URL`
@@ -1433,7 +1435,7 @@ afterwards are specified in [08-zellij-host.md](08-zellij-host.md).
 
   Enter on a Quiet agent resumes it through the same `noc attach`. If the
   inner-session command fails, the notice is
-  `the inner Zellij session did not open it: {compacted stderr}`. How the
+  `Zellij did not open it; i says why`, and `the inner Zellij session did not open it: {compacted stderr}` is a problem in the status box (ZR-034). How the
   agent's pane is found and how the commands run is in
   [08-zellij-host.md](08-zellij-host.md).
 - **Source:** `zellij/src/panel.rs` (open_selected_agent, selected_agent_or_notice, other_running_session_for), `zellij/src/guest.rs` (guest_open_agent, guest_agent_pane, new_tab_args, on_guest_open), `zellij/src/panes.rs` (agent_tab_name, other_running_session)
@@ -1449,7 +1451,7 @@ afterwards are specified in [08-zellij-host.md](08-zellij-host.md).
   It opens `noc_bin attach <id>` as a new pane in the inner session, titled
   `NOC: {title}`, with cwd = trimmed `workspace.path` when non-empty, and
   remembers the pane it opened for that agent. Failure →
-  `the inner Zellij session did not open it: {compacted stderr}`.
+  `Zellij did not open it; i says why`, and `the inner Zellij session did not open it: {compacted stderr}` is a problem in the status box (ZR-034).
 - **Source:** `zellij/src/panel.rs` (open_agent_pane), `zellij/src/guest.rs` (guest_open_agent_in_pane, run_pane_args, on_guest_open)
 - **Verified by:** `zellij/src/guest.rs` builds_inner_session_commands; `zellij/src/guest.rs` reads_the_opened_pane_id; the key path end to end `UNTESTED`
 
@@ -1465,7 +1467,7 @@ afterwards are specified in [08-zellij-host.md](08-zellij-host.md).
   (ZM-016) (`this agent has no known workspace`); then open a new shell pane
   at that directory in the inner session. There is no explicit permission
   check. Failure →
-  `the inner Zellij session did not open it: {compacted stderr}`.
+  `Zellij did not open it; i says why`, and `the inner Zellij session did not open it: {compacted stderr}` is a problem in the status box (ZR-034).
 - **Source:** `zellij/src/panel.rs` (open_worktree_shell), `zellij/src/guest.rs` (guest_open_shell, shell_args)
 - **Verified by:** `zellij/src/guest.rs` builds_inner_session_commands; the key path and notices `UNTESTED`
 

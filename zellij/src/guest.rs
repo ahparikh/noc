@@ -70,6 +70,8 @@ pub const CTX_HOST_ACTION: &str = "host-action";
 pub const KEY_GUEST_AGENT: &str = "zellij-noc-guest-agent";
 /// Set on the reopening of a respawned agent (ZT-017).
 pub const KEY_REOPEN: &str = "zellij-noc-reopen";
+/// The pane `Enter` focused, which may have closed since the last snapshot.
+pub const KEY_FOCUS: &str = "zellij-noc-focus";
 
 /// Zellij's nested-session "focus gained" frame, `ESC P 26661 n SgA= ESC \`.
 /// The host session never descends into the inner one, so it never sends
@@ -1704,12 +1706,13 @@ impl State {
         context: &BTreeMap<String, String>,
     ) -> bool {
         self.guest.last_watch = None;
-        if let (false, Some(old)) = (exit == Some(0), context.get(KEY_REOPEN)) {
-            // The old pane closed with its client before it could be
-            // replaced, as it does when a respawn ends that client first.
-            // What the panel last heard may still list it, so it is
-            // forgotten, and the agent gets a new tab without a look for a
-            // pane of it.
+        let gone = context.get(KEY_REOPEN).or(context.get(KEY_FOCUS));
+        if let (false, Some(old)) = (exit == Some(0), gone) {
+            // The pane to replace or focus closed after the last snapshot:
+            // a respawn ends the old client before it returns, and a client
+            // can end at any time. What the panel last heard may still list
+            // it, so it is forgotten, and the agent gets a new tab without
+            // a look for a pane of it.
             if let (Some(snapshot), Ok(old)) = (self.guest.snapshot.as_mut(), old.parse()) {
                 forget_pane(snapshot, &mut self.guest.launched, old);
             }
@@ -1724,9 +1727,14 @@ impl State {
         }
         if exit != Some(0) {
             let detail = compact_error(&String::from_utf8_lossy(stderr));
-            self.app.set_notice(format!(
-                "the inner Zellij session did not open it: {detail}"
-            ));
+            // The line is too narrow for Zellij's words: the status box has
+            // them in full.
+            self.app.set_notice("Zellij did not open it; i says why");
+            self.app.action_problem = Some(if detail.is_empty() {
+                "the inner Zellij session failed with no message".to_string()
+            } else {
+                format!("the inner Zellij session did not open it: {detail}")
+            });
             return true;
         }
         if let (Some(agent), Some(pane)) = (
@@ -1847,7 +1855,14 @@ impl State {
             )
         });
         if let Some(id) = found {
-            self.guest_run(focus_pane_args(id), None);
+            let host = self.session_name.clone().unwrap_or_default();
+            let mut context = ctx(CTX_OPEN);
+            context.insert(KEY_GUEST_AGENT.to_string(), agent.id.clone());
+            context.insert(KEY_FOCUS.to_string(), id.to_string());
+            run(
+                &guest_run_command(&self.guest.session, &host, &focus_pane_args(id)),
+                context,
+            );
             return;
         }
         if agent.native_session_id.trim().is_empty() {

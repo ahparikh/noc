@@ -1026,8 +1026,11 @@ behind, which took a second `Ctrl c` to close; nobody re-runs an agent
 from that pane, since the sidebar opens it again. The bar's button runs
 the CLI because the plugin API cannot open a pane that closes on exit.
 **Consequence:** when `noc attach` fails, its message disappears with the
-pane. A respawn whose old client exits first finds the pane gone, and the
-sidebar then opens the agent as `Enter` does.
+pane. A respawn ends the old client about a second before `noc respawn`
+returns, so its pane is usually gone by then; the sidebar then forgets that
+pane and opens the agent in a new tab, at the end of the tab bar. Looking for
+a pane of the agent first, as `Enter` does, found the closed pane in what the
+sidebar last heard, and focused it in vain.
 
 ### D-084: the host session starts the inner session, and every session comes up one way
 

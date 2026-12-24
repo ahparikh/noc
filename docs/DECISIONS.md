@@ -1026,8 +1026,11 @@ behind, which took a second `Ctrl c` to close; nobody re-runs an agent
 from that pane, since the sidebar opens it again. The bar's button runs
 the CLI because the plugin API cannot open a pane that closes on exit.
 **Consequence:** when `noc attach` fails, its message disappears with the
-pane. A respawn whose old client exits first finds the pane gone, and the
-sidebar then opens the agent as `Enter` does.
+pane. A respawn ends the old client about a second before `noc respawn`
+returns, so its pane is usually gone by then; the sidebar then forgets that
+pane and opens the agent in a new tab, at the end of the tab bar. Looking for
+a pane of the agent first, as `Enter` does, found the closed pane in what the
+sidebar last heard, and focused it in vain.
 
 ### D-084: the host session starts the inner session, and every session comes up one way
 
@@ -1193,10 +1196,12 @@ the session runs without a team or parent.
 and Codex, into each provider's personal skills directory. It teaches an
 agent how to learn which agent it is (`noc whoami`), which team it is on
 and who else is in it, how to find another agent by what it is working on,
-and how to start a worker. It says plainly that `noc` carries no messages:
-an agent finds whom to address through `noc` and reaches them by its
-provider's own means. The skill grows as messaging and other features
-arrive.
+how to start a worker, how to work in a team, and how to open agents,
+shells and commands in the pair's Zellij sessions. It says plainly that
+`noc` carries no messages: an agent finds whom to address through `noc`
+(another team through its lead) and reaches them by its provider's own
+means, Claude Code's `ListAgents` and `SendMessage`. The skill grows as
+messaging and other features arrive.
 
 The file carries a marker. `noc setup skill` replaces a file that has it
 and never writes or removes one that does not.
@@ -1206,7 +1211,9 @@ session profiles (D-005). Finding the right agent is what a registry can
 offer before it can deliver anything, and delivery across machines needs
 its own design. The skill is a separate step from `noc setup`, so that
 adding hooks never changes what an agent is told.
-**Consequence:** the skill is advisory. It never replaces reconciliation or
+**Consequence:** the skill is advisory, and is the one place the binary
+names Zellij: as text for an agent, like a page of documentation, while the
+Go code still does nothing with Zellij. It never replaces reconciliation or
 provider permission boundaries. An upgrade of `noc` needs
 `noc setup skill` run again to refresh the text, and
 `noc setup skill --check` says when it is out of date.
@@ -1585,3 +1592,18 @@ agents are forgotten. A team with no agents offers only the others' places.
 `claude rm` says it deletes the worktree when that is safe, but Claude
 2.1.353 left it every time this was tried, so worktrees add up until the
 user or the agent deletes them.
+
+### D-098: a pane that is gone is forgotten, and the agent gets a new tab
+
+When `Enter` focuses an agent's pane, or a respawn replaces it, and Zellij
+says the pane is not there, the sidebar forgets that pane and opens the
+agent in a new tab. When any command in the inner session fails, its
+message goes to the status box in full, and the notice says to press `i`.
+
+**Why:** the sidebar acts on its last snapshot of the session, and a pane
+can close in between: its client ended, or a respawn ended it a second
+before it returned. Looking again in the same snapshot found the same
+closed pane, so nothing opened, and the one-line notice cut Zellij's
+message off before it said which pane.
+**Consequence:** the new tab is at the end of the tab bar, not where the
+closed one was.

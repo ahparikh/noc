@@ -70,6 +70,8 @@ pub const CTX_HOST_ACTION: &str = "host-action";
 pub const KEY_GUEST_AGENT: &str = "zellij-noc-guest-agent";
 /// Set on the reopening of a respawned agent (ZT-017).
 pub const KEY_REOPEN: &str = "zellij-noc-reopen";
+/// The pane `Enter` focused, which may have closed since the last snapshot.
+pub const KEY_FOCUS: &str = "zellij-noc-focus";
 
 /// Zellij's nested-session "focus gained" frame, `ESC P 26661 n SgA= ESC \`.
 /// The host session never descends into the inner one, so it never sends
@@ -917,6 +919,16 @@ pub fn respawned_agent_pane(
         .map(|p| p.id)
 }
 
+/// Forget a pane Zellij says is gone, which the last snapshot may still list.
+pub fn forget_pane(
+    snapshot: &mut GuestSnapshot,
+    launched: &mut BTreeMap<String, LaunchedPane>,
+    pane: u32,
+) {
+    snapshot.panes.retain(|p| p.id != pane);
+    launched.retain(|_, l| l.id != pane);
+}
+
 /// What becomes of an agent's pane when the agent changes team (ZT-018).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaneMove {
@@ -1694,24 +1706,35 @@ impl State {
         context: &BTreeMap<String, String>,
     ) -> bool {
         self.guest.last_watch = None;
-        if exit != Some(0) && context.contains_key(KEY_REOPEN) {
-            // The old pane closed with its client before it could be
-            // replaced: open the agent as Enter does, in a tab if it must be,
-            // so that a pane that cannot be replaced is not tried again.
+        let gone = context.get(KEY_REOPEN).or(context.get(KEY_FOCUS));
+        if let (false, Some(old)) = (exit == Some(0), gone) {
+            // The pane to replace or focus closed after the last snapshot:
+            // a respawn ends the old client before it returns, and a client
+            // can end at any time. What the panel last heard may still list
+            // it, so it is forgotten, and the agent gets a new tab without
+            // a look for a pane of it.
+            if let (Some(snapshot), Ok(old)) = (self.guest.snapshot.as_mut(), old.parse()) {
+                forget_pane(snapshot, &mut self.guest.launched, old);
+            }
             let agent = context
                 .get(KEY_GUEST_AGENT)
                 .and_then(|id| self.app.agents.iter().find(|a| &a.id == id))
                 .cloned();
             if let Some(agent) = agent {
-                self.open_agent(&agent, false);
+                self.open_agent_tab(&agent);
                 return true;
             }
         }
         if exit != Some(0) {
             let detail = compact_error(&String::from_utf8_lossy(stderr));
-            self.app.set_notice(format!(
-                "the inner Zellij session did not open it: {detail}"
-            ));
+            // The line is too narrow for Zellij's words: the status box has
+            // them in full.
+            self.app.set_notice("Zellij did not open it; i says why");
+            self.app.action_problem = Some(if detail.is_empty() {
+                "the inner Zellij session failed with no message".to_string()
+            } else {
+                format!("the inner Zellij session did not open it: {detail}")
+            });
             return true;
         }
         if let (Some(agent), Some(pane)) = (
@@ -1832,7 +1855,14 @@ impl State {
             )
         });
         if let Some(id) = found {
-            self.guest_run(focus_pane_args(id), None);
+            let host = self.session_name.clone().unwrap_or_default();
+            let mut context = ctx(CTX_OPEN);
+            context.insert(KEY_GUEST_AGENT.to_string(), agent.id.clone());
+            context.insert(KEY_FOCUS.to_string(), id.to_string());
+            run(
+                &guest_run_command(&self.guest.session, &host, &focus_pane_args(id)),
+                context,
+            );
             return;
         }
         if agent.native_session_id.trim().is_empty() {
@@ -1856,6 +1886,11 @@ impl State {
             self.replace_pane(pane, agent);
             return;
         }
+        self.open_agent_tab(agent);
+    }
+
+    /// A new tab for the agent in the session on show.
+    fn open_agent_tab(&mut self, agent: &Agent) {
         let args = new_tab_args(
             &crate::panes::agent_tab_name(agent),
             agent_cwd(agent).as_deref(),
@@ -1978,7 +2013,7 @@ impl State {
         command.extend(args);
         let mut context = ctx(CTX_OPEN);
         context.insert(KEY_GUEST_AGENT.to_string(), agent.id.clone());
-        context.insert(KEY_REOPEN.to_string(), "1".to_string());
+        context.insert(KEY_REOPEN.to_string(), pane.to_string());
         run(&command, context);
     }
 
@@ -2818,6 +2853,29 @@ mod tests {
         assert_eq!(
             respawned_agent_pane(&agent, one, &exited, &launched, "noc"),
             Some(2)
+        );
+        // The respawn ended the old client before the replace ran, and
+        // Zellij closed its pane; the snapshot still lists it. Once it is
+        // forgotten, nothing is found to focus, so the agent gets a new tab.
+        let mut stale = snapshot(vec![pane(2, "zsh", false), pane(5, "noc attach a1", false)]);
+        let mut opened: BTreeMap<String, LaunchedPane> = [(
+            "a1".to_string(),
+            LaunchedPane {
+                id: 5,
+                observed: true,
+            },
+        )]
+        .into();
+        assert_eq!(
+            guest_agent_pane(&agent, one, &stale, &opened, "noc", "noc"),
+            Some(5)
+        );
+        forget_pane(&mut stale, &mut opened, 5);
+        assert_eq!(stale.panes.len(), 1);
+        assert!(opened.is_empty());
+        assert_eq!(
+            guest_agent_pane(&agent, one, &stale, &opened, "noc", "noc"),
+            None
         );
         // Not open here.
         let elsewhere = snapshot(vec![pane(2, "noc attach a2", false)]);

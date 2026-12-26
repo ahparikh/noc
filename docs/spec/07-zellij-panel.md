@@ -761,7 +761,10 @@ Public API fields that are not modelled are silently ignored, e.g.
      not start (ZK-040), or why the last command run in the inner session
      failed ([08-zellij-host.md](08-zellij-host.md) ZX-031), which closing
      the box forgets.
-  3. With no newer release recorded: `version v{own version}` (muted). With
+  3. Once the sessions have been asked for their panes
+     ([08-zellij-host.md](08-zellij-host.md) ZT-019): `last look: {n}
+     session(s), {ms} ms` (muted), about the last time.
+  4. With no newer release recorded: `version v{own version}` (muted). With
      one: `↑ vX.Y.Z is available` (attention, bold), `  this is v{own
      version}` (muted), and `set the new version in the plugin URL`
      wrapped and indented two columns (muted).
@@ -1753,7 +1756,7 @@ afterwards are specified in [08-zellij-host.md](08-zellij-host.md).
   prompt closes and the panel MUST run `<noc_bin> team set <team> <id>`
   with context `zellij-noc=join-team`, `zellij-noc-agent=<id>`,
   `zellij-noc-title=<team>`; a team that does not exist yet is made by
-  that command. On exit 0 the notice is `joined <team>`, and the agent's pane follows it to the team's session ([08-zellij-host.md](08-zellij-host.md) ZT-018); otherwise
+  that command. On exit 0 the notice is `joined <team>`, and a pane the panel opened for the agent in another team's session is closed ([08-zellij-host.md](08-zellij-host.md) ZT-018); otherwise
   `could not join the team: <compacted stderr>`, or `could not join the
   team` when stderr is empty. Either way a registry poll starts at once
   (ZK-014 conditions). The selection follows the agent by id (ZG-008), so
@@ -1768,7 +1771,7 @@ afterwards are specified in [08-zellij-host.md](08-zellij-host.md).
   `not in a team`. Otherwise it MUST run `<noc_bin> team clear <id>`, with
   no confirmation, with context `zellij-noc=leave-team`,
   `zellij-noc-agent=<id>`, `zellij-noc-title=<team>`. On exit 0 the notice
-  is `left <team>`, and the agent's pane follows it to the inner session
+  is `left <team>`, and a pane the panel opened for the agent in that team's session is closed
   ([08-zellij-host.md](08-zellij-host.md) ZT-018); otherwise `could not leave the team: <compacted
   stderr>`, or `could not leave the team` when stderr is empty. Either way
   a registry poll starts at once.

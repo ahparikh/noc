@@ -684,6 +684,13 @@ fn status_box_lines(app: &ZellijNoc, theme: &Theme, cols: usize) -> Vec<Line> {
             content.push((format!("{lead}{part}"), Style::fg(theme.warn)));
         }
     }
+    if let Some((sessions, ms)) = app.last_look {
+        let s = if sessions == 1 { "" } else { "s" };
+        content.push((
+            format!("last look: {sessions} session{s}, {ms:.0} ms"),
+            muted,
+        ));
+    }
     let current = crate::update::CURRENT;
     match &app.update {
         Some(version) => {
@@ -2776,6 +2783,9 @@ mod tests {
                 "  Terminal(7) not found",
             ]
         );
+        // How long the last look at the sessions took.
+        app.last_look = Some((3, 28.4));
+        assert!(info(&mut app, 16, 38).contains(&"last look: 3 sessions, 28 ms".to_string()));
         // Closing the box forgets it.
         app.show_info = true;
         app.toggle_info();

@@ -163,10 +163,10 @@ fails instead, its message goes with the pane; open the agent again with
 | `a` | Start a new Claude agent in the team selected in **Agents** (its heading or any of its agents) or in **Teams** (below) |
 
 When `t` or `T` moves an agent to another team, a pane the sidebar opened
-for it moves too: it is opened in the new team's session (which comes on
-show) and closed in the old one. That is safe for a Claude background
-session, whose pane is only a window onto it; any other agent's live pane
-stays where it is, since closing it would end the agent.
+for it in its old team's session is closed, and the agent is listed under
+its new team; `Enter` opens it there. Closing is safe for a Claude
+background session, whose pane is only a window onto it; any other agent's
+live pane stays where it is, since closing it would end the agent.
 | `x` | Stop the agent (asks `y`/`n`) |
 | `r` | Respawn the agent (asks `y`/`n`): restart a Claude background session so it runs the Claude version installed now, with its conversation kept. Its pane in the session on show is replaced by a new one attached to it, which gets the keyboard; when it has none there, it is opened as `Enter` would |
 | `R` | Refresh |
@@ -258,7 +258,7 @@ sidebar opened.
 Everything is in the `plugin` block of `layouts/noc-host.kdl`:
 
 ```kdl
-plugin location="https://github.com/ahparikh/noc/releases/download/v0.6.1/zellij-noc.wasm" {
+plugin location="https://github.com/ahparikh/noc/releases/download/v0.6.2/zellij-noc.wasm" {
     noc_bin "noc"
     guest_session "noc"
     icons "unicode"

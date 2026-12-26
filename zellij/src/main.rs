@@ -378,6 +378,7 @@ impl State {
             guest::CTX_WATCH => self.on_guest_watch(exit),
             guest::CTX_OPEN => self.on_guest_open(exit, stdout, stderr, context),
             guest::CTX_SWITCH => self.on_guest_switch(exit, stderr),
+            guest::CTX_LOOK => self.on_guest_look(exit, stdout, context),
             guest::CTX_READY => self.on_guest_ready(exit, stdout, context),
             guest::CTX_END => self.on_end_session(exit, stderr, context),
             guest::CTX_HOST_INFO => {
@@ -432,8 +433,7 @@ impl State {
         self.sync_panel_selectable();
         let mut redraw = self.permissions_granted && self.read_shown_session();
         self.start_guest();
-        // A move that gave up leaves no push to close moved panes on.
-        self.close_pending_panes();
+        redraw |= self.give_up_look();
         redraw |= self.list_sessions_if_due();
         redraw |= self.watch_guest();
         self.watch_registry();

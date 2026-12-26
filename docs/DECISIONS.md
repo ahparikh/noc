@@ -1607,3 +1607,35 @@ closed pane, so nothing opened, and the one-line notice cut Zellij's
 message off before it said which pane.
 **Consequence:** the new tab is at the end of the tab bar, not where the
 closed one was.
+
+### D-099: a tab is opened only when the sessions say the agent has none
+
+Before the sidebar opens a tab for an agent it asks every session of the
+pair for its panes, and it opens one only when all have answered and none
+shows the agent. When one does not answer, nothing is opened.
+
+**Why:** the relay's snapshots are a picture for drawing the sidebar, and
+they can be wrong when it matters: Zellij starts a new relay when a message
+arrives together with a client, and that relay said "one client, no panes"
+(seen in 1 of 24 changes of session). The sidebar took that to mean the
+agent was not open. Sessions it had not shown since it started were not
+looked at either. Asking takes about 26 ms for three sessions and 51 ms for
+nine, measured outside the plugin.
+**Consequence:** `Enter` has one path: ask, then focus or open. The
+panel's memory of the sessions decides nothing about opening, and D-098's
+fallback (a pane that is gone gets a new tab unasked) is gone with it: a
+focus that fails is reported. A relay says nothing until it knows its
+panes. Second relays are left running; they cost memory only.
+
+### D-100: a team change closes the agent's old pane and opens nothing
+
+When the sidebar changes an agent's team, the pane D-091 would have moved
+is closed in its old session, and the agent is listed under its new team.
+It is not opened in the new team's session, and that session is not shown.
+
+**Why:** changing a team is filing, not a wish to look at the agent; being
+taken to another session for it was a surprise. It also needed the close to
+wait for the client's move, which was bookkeeping with its own failures.
+**Consequence:** `Enter` on the agent opens it in its new team's session.
+Closing the last pane of a session ends that session, and the guest pane
+shows another.

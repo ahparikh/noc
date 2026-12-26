@@ -7,22 +7,22 @@ class Noc < Formula
   on_macos do
     on_arm do
       url "https://github.com/ahparikh/noc/releases/download/v0.6.2/noc-darwin-arm64"
-      sha256 "b65f9acf1e3dec69eb72dbf9a547d239cb27df402362db74499b46ec796bb1a3"
+      sha256 "cc90872bc4397a3bb2a644bc544e40bb18c2d131fbc38b70cc9dba297557be4f"
     end
     on_intel do
       url "https://github.com/ahparikh/noc/releases/download/v0.6.2/noc-darwin-amd64"
-      sha256 "7a09a23950dcc487150a352bef0bcdc719be2638fa02d91e4d12dee35890eb83"
+      sha256 "d83cf895e4198a8b5ef1dcc786fe303015439ac7980327ed0989951a6bdb5fa7"
     end
   end
 
   on_linux do
     on_arm do
       url "https://github.com/ahparikh/noc/releases/download/v0.6.2/noc-linux-arm64"
-      sha256 "30f1992d8cc40091598d145d8bec6c7c62846ad7ecc7664c98d0c2a8aae94912"
+      sha256 "d99313765b149565e2e0ca2402335295764ab51db68fbc9c6987f9e7410d6c22"
     end
     on_intel do
       url "https://github.com/ahparikh/noc/releases/download/v0.6.2/noc-linux-amd64"
-      sha256 "23fd7ace25870965ec8aadba279b3de6df9a1468b17099add1cafa17c927afae"
+      sha256 "80ca788c2be3a5f7b64c11d2e8b793889d169e97e4f372fd509c99e0db2e4cf9"
     end
   end
 

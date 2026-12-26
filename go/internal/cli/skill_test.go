@@ -122,6 +122,11 @@ func TestSkillNamesOnlyCommandsThatExist(t *testing.T) {
 			t.Errorf("%q is not a command in the usage text", command)
 		}
 	}
+	for _, flag := range []string{"--worktree", "--no-prompt", "--dir", "--name"} {
+		if !strings.Contains(text, flag) || !strings.Contains(usageText, flag) {
+			t.Errorf("the skill or the usage text does not mention %q", flag)
+		}
+	}
 }
 
 func TestWhoami(t *testing.T) {

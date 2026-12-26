@@ -166,6 +166,7 @@ asked for or clearly calls for it.
 ```sh
 noc spawn --team <team> --name <short-name> "<the whole task, self-contained>"
 noc spawn --team <team> --name <short-name> --worktree --dir <repo> "<task>"
+noc spawn --team <team> --name <short-name> --no-prompt     # for the person to talk to
 ```
 
 It prints the new agent's ID. The worker starts in your current directory
@@ -175,6 +176,11 @@ with yours. It knows nothing of your conversation, so the
 prompt must carry everything it needs. With no `--team` it joins your team;
 `--team none` keeps it out. If you are in no team and name one, you join it
 and become its lead. Check on workers with `noc ls --json --team <team>`.
+
+A task is required unless you pass `--no-prompt`, which starts an agent
+that waits for its first message. Use it only when the person asked for an
+agent to talk to themselves: such an agent does nothing until they open it
+(see "Open things in Zellij") and type. Never use it for a worker.
 
 ## Change a team or a name
 

@@ -370,7 +370,7 @@ check "the team's session keeps its tab" [ "$(session_tab_count "$TEAM_SESSION")
 check "the agent that was already open there got no second tab" [ "$(inner_tab_count)" = "$TABS_OPEN" ]
 
 # Back and forth: whatever the relay says in a session's first moments, an
-# agent that is open is found, and each session keeps one relay.
+# agent that is open is found.
 for _ in 1 2 3 4; do
 	open_match second
 	wait_for 10 session_has_client "$TEAM_SESSION"
@@ -380,9 +380,6 @@ done
 sleep 1
 check "going back and forth opens no second tab in the team's session" [ "$(session_tab_count "$TEAM_SESSION")" = 1 ]
 check "nor in the inner session" [ "$(inner_tab_count)" = "$TABS_OPEN" ]
-relays() { panes "$1" | jq '[.[] | select(.is_plugin and .is_suppressed and ((.plugin_url // "") | test("zellij-noc")))] | length'; }
-check "the team's session has one relay" [ "$(relays "$TEAM_SESSION")" = 1 ]
-check "the inner session has one relay" [ "$(relays "$INNER")" = 1 ]
 
 # `o` on a team's heading shows the team's session.
 keys M-m

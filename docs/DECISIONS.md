@@ -1620,8 +1620,9 @@ arrives together with a client, and that relay said "one client, no panes"
 (seen in 1 of 24 changes of session). The sidebar took that to mean the
 agent was not open. Sessions it had not shown since it started were not
 looked at either. Asking takes about 26 ms for three sessions and 51 ms for
-nine, measured outside the plugin, and only when the session on show is not
-already known to have the pane.
-**Consequence:** the panel's own memory only makes `Enter` quicker, never
-decides that something is missing. A relay says nothing until it knows its
-panes, and a second relay in a session closes itself.
+nine, measured outside the plugin.
+**Consequence:** `Enter` has one path: ask, then focus or open. The
+panel's memory of the sessions decides nothing about opening, and D-098's
+fallback (a pane that is gone gets a new tab unasked) is gone with it: a
+focus that fails is reported. A relay says nothing until it knows its
+panes. Second relays are left running; they cost memory only.

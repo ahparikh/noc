@@ -68,13 +68,6 @@ pub const NO_TEAM: &str = "no-team";
 pub const INNER_LAYOUT: &str = "noc-inner";
 pub const CTX_HOST_ACTION: &str = "host-action";
 pub const KEY_GUEST_AGENT: &str = "zellij-noc-guest-agent";
-/// Set on the reopening of a respawned agent (ZT-017).
-pub const KEY_REOPEN: &str = "zellij-noc-reopen";
-/// The pane `Enter` focused, which may have closed since the last snapshot.
-pub const KEY_FOCUS: &str = "zellij-noc-focus";
-/// Set when the sessions were asked again because a pane they listed was
-/// gone: they are not asked a third time.
-pub const KEY_AGAIN: &str = "zellij-noc-again";
 /// One session's answer to "which panes do you have" (ZT-019).
 pub const CTX_LOOK: &str = "guest-look";
 pub const KEY_LOOK: &str = "zellij-noc-look";
@@ -91,10 +84,6 @@ pub const OPENING_SECS: f64 = 6.0;
 pub const FOCUS_FRAME: [u8; 14] = [27, 80, 50, 54, 54, 54, 49, 110, 83, 103, 65, 61, 27, 92];
 
 const RUN_SCRIPT: &str = "guest=$1; host=$2; shift 2\nzellij --session \"$guest\" \"$@\"; status=$?\n[ -n \"$host\" ] && zellij --session \"$host\" action focus-previous-pane >/dev/null 2>&1\nexit $status";
-/// The same, but a command that failed leaves the outer keyboard where it is,
-/// for the command that is run in its place.
-const FOCUS_SCRIPT: &str = "guest=$1; host=$2; shift 2\nzellij --session \"$guest\" \"$@\" || exit $?\n[ -n \"$host\" ] && zellij --session \"$host\" action focus-previous-pane >/dev/null 2>&1\nexit 0";
-
 /// Run `action new-pane` in place of a pane of the inner session, focus the
 /// pane it opened, move the outer keyboard back to the guest pane, and print
 /// the new pane's id for `on_guest_open`.
@@ -172,7 +161,6 @@ pub struct PendingOpen {
     pub agent: String,
     /// None: the sessions have not been asked yet.
     pub act: Option<Act>,
-    pub again: bool,
 }
 
 /// How an agent is opened in its session.
@@ -202,7 +190,6 @@ pub struct Look {
     pub id: u32,
     pub agent: String,
     pub why: Why,
-    pub again: bool,
     pub asked: f64,
     pub waiting: BTreeSet<String>,
     pub panes: BTreeMap<String, GuestSnapshot>,
@@ -317,24 +304,6 @@ pub fn listed_panes(session: &str, stdout: &[u8]) -> Option<GuestSnapshot> {
         panes,
         ..GuestSnapshot::default()
     })
-}
-
-/// Whether relay `own` is one too many: Zellij starts another when a message
-/// arrives together with a client. The one that has been there longest stays.
-pub fn relay_is_spare(panes: &[ScanPane], own: u32) -> bool {
-    let url = panes
-        .iter()
-        .find(|p| p.is_plugin && p.id == own)
-        .and_then(|p| p.plugin_url.as_ref());
-    // The tab bars are the same plugin, and are never suppressed.
-    url.is_some()
-        && panes.iter().any(|p| {
-            p.is_plugin
-                && p.is_suppressed
-                && !p.exited
-                && p.id < own
-                && p.plugin_url.as_ref() == url
-        })
 }
 
 /// The relay's snapshot: the session's terminal panes, each with its tab's
@@ -1051,16 +1020,6 @@ pub fn respawned_agent_pane(
         .map(|p| p.id)
 }
 
-/// Forget a pane Zellij says is gone, which the last snapshot may still list.
-pub fn forget_pane(
-    snapshot: &mut GuestSnapshot,
-    launched: &mut BTreeMap<String, LaunchedPane>,
-    pane: u32,
-) {
-    snapshot.panes.retain(|p| p.id != pane);
-    launched.retain(|_, l| l.id != pane);
-}
-
 /// What becomes of an agent's pane when the agent changes team (ZT-018).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaneMove {
@@ -1156,13 +1115,6 @@ pub fn shell_args(dir: &str) -> Vec<String> {
 pub fn guest_run_command(guest: &str, host: &str, args: &[String]) -> Vec<String> {
     let mut command = strings(&["/bin/sh", "-c", RUN_SCRIPT, "sh", guest, host]);
     command.extend(args.iter().cloned());
-    command
-}
-
-/// The same for focusing a pane, which may be gone.
-pub fn focus_command(guest: &str, host: &str, pane: u32) -> Vec<String> {
-    let mut command = strings(&["/bin/sh", "-c", FOCUS_SCRIPT, "sh", guest, host]);
-    command.extend(focus_pane_args(pane));
     command
 }
 
@@ -1445,6 +1397,7 @@ impl State {
         self.guest.switching = true;
         self.guest.switched_at = Some(now_secs());
         self.guest.pending_open = None;
+        self.guest.opening = None;
         set_timeout(SWITCH_POLL_SECS);
     }
 
@@ -1845,29 +1798,6 @@ impl State {
         if self.guest.opening.as_ref().map(|(id, _)| id) == context.get(KEY_GUEST_AGENT) {
             self.guest.opening = None;
         }
-        let gone = context.get(KEY_REOPEN).or(context.get(KEY_FOCUS));
-        if let (false, Some(old)) = (exit == Some(0), gone) {
-            // The pane to replace or focus closed after the last snapshot:
-            // a respawn ends the old client before it returns, and a client
-            // can end at any time. What the panel last heard may still list
-            // it, so it is forgotten, and the sessions are asked where the
-            // agent is, once.
-            if let (Some(snapshot), Ok(old)) = (self.guest.snapshot.as_mut(), old.parse()) {
-                forget_pane(snapshot, &mut self.guest.launched, old);
-            }
-            let agent = context
-                .get(KEY_GUEST_AGENT)
-                .and_then(|id| self.app.agents.iter().find(|a| &a.id == id))
-                .cloned();
-            if let Some(agent) = agent {
-                if context.contains_key(KEY_AGAIN) {
-                    self.open_agent_tab(&agent);
-                } else {
-                    self.look_for(&agent, Why::Open, true);
-                }
-                return true;
-            }
-        }
         if exit != Some(0) {
             let detail = compact_error(&String::from_utf8_lossy(stderr));
             // The line is too narrow for Zellij's words: the status box has
@@ -1961,46 +1891,24 @@ impl State {
         }
     }
 
-    /// `Enter`: go to the agent's pane, or open one. A pane the session on
-    /// show is known to have is focused at once. Anything else is decided by
-    /// what the sessions say when asked (`look_for`): the panel's own picture
-    /// can be old or, just after a change of session, empty.
+    /// `Enter`: go to the agent's pane, or open one, by what the sessions
+    /// say when asked (`look_for`). The panel's own picture of them is never
+    /// used for this: it can be old or, just after a change of session, empty.
     pub fn guest_open_agent(&mut self, agent: &Agent) {
-        let now = now_secs();
-        if self
+        let being_opened = self
             .guest
             .opening
             .as_ref()
-            .is_some_and(|(id, since)| *id == agent.id && now - since < OPENING_SECS)
-        {
-            // Pressed again before the pane is there.
-            return;
+            .is_some_and(|(id, since)| *id == agent.id && now_secs() - since < OPENING_SECS);
+        // Pressed again before the pane is there.
+        if !being_opened {
+            self.look_for(agent, Why::Open);
         }
-        let found = (!self.guest.switching)
-            .then_some(self.guest.snapshot.as_ref())
-            .flatten()
-            .and_then(|s| {
-                guest_agent_pane(
-                    agent,
-                    &self.app.agents,
-                    s,
-                    &self.guest.launched,
-                    &self.guest.session,
-                    &self.config.noc_bin,
-                )
-            });
-        if let Some(pane) = found {
-            self.guest.look = None;
-            self.guest.opening = Some((agent.id.clone(), now));
-            self.act(agent, Act::Focus(pane), false);
-            return;
-        }
-        self.look_for(agent, Why::Open, false);
     }
 
     /// Ask every running session of the pair which panes it has, all at
     /// once; `finish_look` acts when the last has answered.
-    fn look_for(&mut self, agent: &Agent, why: Why, again: bool) {
+    fn look_for(&mut self, agent: &Agent, why: Why) {
         let now = now_secs();
         self.guest.look = None;
         self.guest.opening = Some((agent.id.clone(), now));
@@ -2009,7 +1917,6 @@ impl State {
             self.guest.pending_open = Some(PendingOpen {
                 agent: agent.id.clone(),
                 act: None,
-                again,
             });
             return;
         }
@@ -2031,7 +1938,6 @@ impl State {
             id,
             agent: agent.id.clone(),
             why,
-            again,
             asked: now,
             waiting: sessions.clone(),
             panes: BTreeMap::new(),
@@ -2166,12 +2072,12 @@ impl State {
                 &self.config.noc_bin,
             ),
         };
-        self.open_in(&agent, &session, act, look.again);
+        self.open_in(&agent, &session, act);
         self.close_pending_panes();
     }
 
     /// Open the agent in `session`, showing that session first.
-    fn open_in(&mut self, agent: &Agent, session: &str, act: Act, again: bool) {
+    fn open_in(&mut self, agent: &Agent, session: &str, act: Act) {
         if !matches!(act, Act::Focus(_)) {
             let refusal = if agent.native_session_id.trim().is_empty() {
                 Some("this agent has no resumable native session ID".to_string())
@@ -2191,13 +2097,12 @@ impl State {
         let mut pending = PendingOpen {
             agent: agent.id.clone(),
             act: Some(act),
-            again,
         };
         if self.guest.switching {
             // The user changed sessions meanwhile: ask again from there.
             pending.act = None;
         } else if session == self.guest.session {
-            self.act(agent, act, again);
+            self.act(agent, act);
             return;
         } else if !self.show_session(session) {
             self.guest.opening = None;
@@ -2214,24 +2119,15 @@ impl State {
             return;
         };
         match pending.act {
-            Some(act) => self.act(&agent, act, pending.again),
-            None => self.look_for(&agent, Why::Open, pending.again),
+            Some(act) => self.act(&agent, act),
+            None => self.look_for(&agent, Why::Open),
         }
     }
 
-    fn act(&mut self, agent: &Agent, act: Act, again: bool) {
+    fn act(&mut self, agent: &Agent, act: Act) {
         match act {
-            Act::Focus(pane) => {
-                let host = self.session_name.clone().unwrap_or_default();
-                let mut context = ctx(CTX_OPEN);
-                context.insert(KEY_GUEST_AGENT.to_string(), agent.id.clone());
-                context.insert(KEY_FOCUS.to_string(), pane.to_string());
-                if again {
-                    context.insert(KEY_AGAIN.to_string(), "1".to_string());
-                }
-                run(&focus_command(&self.guest.session, &host, pane), context);
-            }
-            Act::Replace(pane) => self.replace_pane(pane, agent, again),
+            Act::Focus(pane) => self.guest_run(focus_pane_args(pane), Some(&agent.id)),
+            Act::Replace(pane) => self.replace_pane(pane, agent),
             Act::Tab => self.open_agent_tab(agent),
         }
     }
@@ -2258,7 +2154,7 @@ impl State {
         // the agent back to its old team's session.
         agent.team = team.to_string();
         let agent = agent.clone();
-        self.look_for(&agent, Why::Move(team.to_string()), false);
+        self.look_for(&agent, Why::Move(team.to_string()));
     }
 
     /// Whether the agent is to be opened in its new team's session; its old
@@ -2338,13 +2234,13 @@ impl State {
             } else {
                 Why::Reopen
             };
-            self.look_for(&agent, why, false);
+            self.look_for(&agent, why);
         }
     }
 
     /// Put a new client of the agent in place of a pane of the session on
     /// show, and give it the keyboard.
-    fn replace_pane(&mut self, pane: u32, agent: &Agent, again: bool) {
+    fn replace_pane(&mut self, pane: u32, agent: &Agent) {
         let args = replace_pane_args(
             pane,
             agent_cwd(agent).as_deref(),
@@ -2357,10 +2253,6 @@ impl State {
         command.extend(args);
         let mut context = ctx(CTX_OPEN);
         context.insert(KEY_GUEST_AGENT.to_string(), agent.id.clone());
-        context.insert(KEY_REOPEN.to_string(), pane.to_string());
-        if again {
-            context.insert(KEY_AGAIN.to_string(), "1".to_string());
-        }
         run(&command, context);
     }
 
@@ -2422,12 +2314,7 @@ impl State {
                 self.relay_changed();
             }
             Event::PaneUpdate(manifest) => {
-                let panes = manifest_panes(&manifest);
-                if relay_is_spare(&panes, self.plugin_id) {
-                    close_self();
-                    return;
-                }
-                self.relay.panes = Some(panes);
+                self.relay.panes = Some(manifest_panes(&manifest));
                 self.relay_changed();
             }
             Event::TabUpdate(tabs) => {
@@ -3077,7 +2964,6 @@ mod tests {
             id: 1,
             agent: "a1".into(),
             why: Why::Open,
-            again: false,
             asked: 0.0,
             waiting: sessions.iter().map(|s| s.to_string()).collect(),
             panes: BTreeMap::new(),
@@ -3106,25 +2992,46 @@ mod tests {
     }
 
     #[test]
-    fn a_session_keeps_the_relay_that_was_there_first() {
-        let plugin = |id: u32, url: &str, suppressed: bool| ScanPane {
-            id,
-            is_plugin: true,
-            is_suppressed: suppressed,
-            plugin_url: Some(url.to_string()),
-            ..ScanPane::default()
-        };
-        let panes = [
-            plugin(0, "zellij:bars", true),
-            plugin(1, "noc.wasm", false), // a tab bar
-            plugin(4, "noc.wasm", true),
-            plugin(7, "noc.wasm", true),
-            plugin(9, "noc.wasm", false), // just started, not hidden yet
-        ];
-        let spare = |own: u32| relay_is_spare(&panes, own);
-        assert_eq!((spare(4), spare(7), spare(9)), (false, true, true));
-        // Not in the list yet: nothing is known.
-        assert!(!spare(12));
+    fn reads_what_zellij_lists() {
+        // `zellij action list-panes --all --json`, Zellij 0.46.1: two plugin
+        // panes and two panes of one agent.
+        let listed = listed_panes(
+            "noc--auth",
+            include_bytes!("fixtures/list-panes-0.46.1.json"),
+        )
+        .unwrap();
+        let ids: Vec<u32> = listed.panes.iter().map(|p| p.id).collect();
+        assert_eq!(ids, [1, 2]);
+        let pane = &listed.panes[1];
+        assert_eq!(
+            (
+                pane.terminal_command.as_deref(),
+                pane.pane_command.as_deref(),
+                pane.exited,
+                pane.tab_id
+            ),
+            (
+                Some("noc attach 271aeada-9919-47ac-b4c5-985fd6e24b92"),
+                Some("/home/me/.local/bin/claude attach dea9ae6f"),
+                false,
+                Some(2)
+            )
+        );
+        // The command names the agent, and the newest pane is the one.
+        let agent =
+            parse_agent(r#"{"id":"271aeada-9919-47ac-b4c5-985fd6e24b92","live_state":"live"}"#)
+                .unwrap();
+        assert_eq!(
+            guest_agent_pane(
+                &agent,
+                std::slice::from_ref(&agent),
+                &listed,
+                &BTreeMap::new(),
+                "noc--auth",
+                "noc"
+            ),
+            Some(2)
+        );
     }
 
     #[test]
@@ -3295,29 +3202,6 @@ mod tests {
         assert_eq!(
             respawned_agent_pane(&agent, one, &exited, &launched, "noc"),
             Some(2)
-        );
-        // The respawn ended the old client before the replace ran, and
-        // Zellij closed its pane; the snapshot still lists it. Once it is
-        // forgotten, nothing is found to focus, so the agent gets a new tab.
-        let mut stale = snapshot(vec![pane(2, "zsh", false), pane(5, "noc attach a1", false)]);
-        let mut opened: BTreeMap<String, LaunchedPane> = [(
-            "a1".to_string(),
-            LaunchedPane {
-                id: 5,
-                observed: true,
-            },
-        )]
-        .into();
-        assert_eq!(
-            guest_agent_pane(&agent, one, &stale, &opened, "noc", "noc"),
-            Some(5)
-        );
-        forget_pane(&mut stale, &mut opened, 5);
-        assert_eq!(stale.panes.len(), 1);
-        assert!(opened.is_empty());
-        assert_eq!(
-            guest_agent_pane(&agent, one, &stale, &opened, "noc", "noc"),
-            None
         );
         // Not open here.
         let elsewhere = snapshot(vec![pane(2, "noc attach a2", false)]);

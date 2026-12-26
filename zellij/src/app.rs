@@ -458,6 +458,9 @@ pub struct ZellijNoc {
     /// Why the last agent asked for did not start, or the last thing asked
     /// of the inner session failed, in full; told in the status box.
     pub action_problem: Option<String>,
+    /// How many sessions were last asked for their panes before an agent was
+    /// opened, and how many milliseconds that took; told in the status box.
+    pub last_look: Option<(usize, f64)>,
     /// The session the user was asked whether to end.
     pub pending_end: Option<String>,
     /// The running inner sessions: the teams' by team name, then the inner
@@ -536,6 +539,7 @@ impl ZellijNoc {
             new_agent: None,
             places: Vec::new(),
             action_problem: None,
+            last_look: None,
             pending_end: None,
             sessions: Vec::new(),
             session_index: 0,

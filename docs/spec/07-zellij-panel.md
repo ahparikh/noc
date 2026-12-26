@@ -761,7 +761,10 @@ Public API fields that are not modelled are silently ignored, e.g.
      not start (ZK-040), or why the last command run in the inner session
      failed ([08-zellij-host.md](08-zellij-host.md) ZX-031), which closing
      the box forgets.
-  3. With no newer release recorded: `version v{own version}` (muted). With
+  3. Once the sessions have been asked for their panes
+     ([08-zellij-host.md](08-zellij-host.md) ZT-019): `last look: {n}
+     session(s), {ms} ms` (muted), about the last time.
+  4. With no newer release recorded: `version v{own version}` (muted). With
      one: `↑ vX.Y.Z is available` (attention, bold), `  this is v{own
      version}` (muted), and `set the new version in the plugin URL`
      wrapped and indented two columns (muted).

@@ -72,6 +72,18 @@ pub const KEY_GUEST_AGENT: &str = "zellij-noc-guest-agent";
 pub const KEY_REOPEN: &str = "zellij-noc-reopen";
 /// The pane `Enter` focused, which may have closed since the last snapshot.
 pub const KEY_FOCUS: &str = "zellij-noc-focus";
+/// Set when the sessions were asked again because a pane they listed was
+/// gone: they are not asked a third time.
+pub const KEY_AGAIN: &str = "zellij-noc-again";
+/// One session's answer to "which panes do you have" (ZT-019).
+pub const CTX_LOOK: &str = "guest-look";
+pub const KEY_LOOK: &str = "zellij-noc-look";
+pub const KEY_LOOK_SESSION: &str = "zellij-noc-look-session";
+/// How long the sessions may take to say which panes they have.
+pub const LOOK_LOST_SECS: f64 = 2.0;
+/// How long `Enter` on an agent that is being opened is ignored, unless
+/// Zellij says sooner that it is open. Longer than a move may take.
+pub const OPENING_SECS: f64 = 6.0;
 
 /// Zellij's nested-session "focus gained" frame, `ESC P 26661 n SgA= ESC \`.
 /// The host session never descends into the inner one, so it never sends
@@ -79,6 +91,9 @@ pub const KEY_FOCUS: &str = "zellij-noc-focus";
 pub const FOCUS_FRAME: [u8; 14] = [27, 80, 50, 54, 54, 54, 49, 110, 83, 103, 65, 61, 27, 92];
 
 const RUN_SCRIPT: &str = "guest=$1; host=$2; shift 2\nzellij --session \"$guest\" \"$@\"; status=$?\n[ -n \"$host\" ] && zellij --session \"$host\" action focus-previous-pane >/dev/null 2>&1\nexit $status";
+/// The same, but a command that failed leaves the outer keyboard where it is,
+/// for the command that is run in its place.
+const FOCUS_SCRIPT: &str = "guest=$1; host=$2; shift 2\nzellij --session \"$guest\" \"$@\" || exit $?\n[ -n \"$host\" ] && zellij --session \"$host\" action focus-previous-pane >/dev/null 2>&1\nexit 0";
 
 /// Run `action new-pane` in place of a pane of the inner session, focus the
 /// pane it opened, move the outer keyboard back to the guest pane, and print
@@ -97,8 +112,13 @@ pub struct GuestState {
     pub switched_at: Option<f64>,
     /// When the running sessions were last read for the Sessions section.
     pub sessions_read: Option<f64>,
-    /// The agent to open once the session on show has been read.
-    pub pending_open: Option<String>,
+    /// The agent to open once the client is in the session on show.
+    pub pending_open: Option<PendingOpen>,
+    /// The sessions are being asked which panes they have (ZT-019).
+    pub look: Option<Look>,
+    pub looks: u32,
+    /// The agent being opened, and since when.
+    pub opening: Option<(String, f64)>,
     /// New agents, to be put in the team of the session they started in.
     pub new_agents: NewAgents,
     /// Panes of agents moved to another team's session, to be closed in
@@ -146,6 +166,76 @@ pub struct GuestState {
     pub failing_since: Option<f64>,
 }
 
+/// What is done for an agent once the client is in the session on show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingOpen {
+    pub agent: String,
+    /// None: the sessions have not been asked yet.
+    pub act: Option<Act>,
+    pub again: bool,
+}
+
+/// How an agent is opened in its session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Act {
+    /// It is open in this pane.
+    Focus(u32),
+    /// A new client takes the place of this pane.
+    Replace(u32),
+    Tab,
+}
+
+/// Why the sessions are asked for their panes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Why {
+    Open,
+    /// The agent was respawned.
+    Reopen,
+    /// The agent now belongs to this team.
+    Move(String),
+}
+
+/// The sessions' answers, as they come in. Only when every session has
+/// answered is it known that an agent is open nowhere.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Look {
+    pub id: u32,
+    pub agent: String,
+    pub why: Why,
+    pub again: bool,
+    pub asked: f64,
+    pub waiting: BTreeSet<String>,
+    pub panes: BTreeMap<String, GuestSnapshot>,
+}
+
+impl Look {
+    /// Take one session's answer. `running` says whether the session is still
+    /// there: one that ended has no panes. An answer that cannot be read is
+    /// an error, never an empty session. True once all have answered.
+    pub fn answer(
+        &mut self,
+        session: &str,
+        exit: Option<i32>,
+        stdout: &[u8],
+        running: bool,
+    ) -> Result<bool, String> {
+        if !self.waiting.remove(session) {
+            return Ok(false);
+        }
+        let listed = (exit == Some(0))
+            .then(|| listed_panes(session, stdout))
+            .flatten();
+        match listed {
+            Some(snapshot) => {
+                self.panes.insert(session.to_string(), snapshot);
+            }
+            None if !running => {}
+            None => return Err(session.to_string()),
+        }
+        Ok(self.waiting.is_empty())
+    }
+}
+
 /// A session that is not on show, as the panel last saw it.
 #[derive(Debug, Default)]
 pub struct InnerSession {
@@ -185,7 +275,9 @@ pub struct RelayState {
     /// This session's name, as the panel addressed it.
     pub session: String,
     pub watched_at: f64,
-    pub panes: Vec<ScanPane>,
+    /// None until Zellij has said: a relay that was just started knows of
+    /// no panes, which is not the same as there being none.
+    pub panes: Option<Vec<ScanPane>>,
     pub tabs: Vec<TabInfo>,
     /// The snapshot last sent, as sent.
     pub sent: Option<String>,
@@ -205,6 +297,44 @@ pub fn parse_guest_snapshot(text: &str) -> Option<GuestSnapshot> {
     let mut snapshot: GuestSnapshot = serde_json::from_str(text.trim()).ok()?;
     snapshot.panes.retain(|p| !p.is_plugin);
     Some(snapshot)
+}
+
+/// The terminal panes `zellij action list-panes --all --json` lists, with
+/// what runs in them. None when the output is not such a list.
+pub fn listed_panes(session: &str, stdout: &[u8]) -> Option<GuestSnapshot> {
+    let listed: Vec<serde_json::Value> = serde_json::from_slice(stdout).ok()?;
+    let mut panes = Vec::new();
+    for mut pane in listed {
+        if pane.get("is_plugin")?.as_bool()? {
+            continue;
+        }
+        // Zellij writes null for what it does not know.
+        pane.as_object_mut()?.retain(|_, value| !value.is_null());
+        panes.push(serde_json::from_value(pane).ok()?);
+    }
+    Some(GuestSnapshot {
+        session: session.to_string(),
+        panes,
+        ..GuestSnapshot::default()
+    })
+}
+
+/// Whether relay `own` is one too many: Zellij starts another when a message
+/// arrives together with a client. The one that has been there longest stays.
+pub fn relay_is_spare(panes: &[ScanPane], own: u32) -> bool {
+    let url = panes
+        .iter()
+        .find(|p| p.is_plugin && p.id == own)
+        .and_then(|p| p.plugin_url.as_ref());
+    // The tab bars are the same plugin, and are never suppressed.
+    url.is_some()
+        && panes.iter().any(|p| {
+            p.is_plugin
+                && p.is_suppressed
+                && !p.exited
+                && p.id < own
+                && p.plugin_url.as_ref() == url
+        })
 }
 
 /// The relay's snapshot: the session's terminal panes, each with its tab's
@@ -461,33 +591,34 @@ pub fn close_tab_args(tab: u32) -> Vec<String> {
     strings(&["action", "close-tab-by-id", &tab.to_string()])
 }
 
-/// The session an agent opens in: a session that already holds a live pane of
-/// it (the one on show first), and otherwise its team's session.
-#[allow(clippy::too_many_arguments)]
-pub fn agent_session(
+/// Where an agent is open, by what every session has just said (the one on
+/// show first), and otherwise where and how it is opened: in its team's
+/// session, in place of a pane of its own that shows Claude's list now, or
+/// in a new tab.
+pub fn place_agent(
     agent: &Agent,
     agents: &[Agent],
     guest: &str,
-    session: &str,
-    snapshot: Option<&GuestSnapshot>,
-    launched: &BTreeMap<String, LaunchedPane>,
-    sessions: &BTreeMap<String, InnerSession>,
+    on_show: &str,
+    panes: &BTreeMap<String, GuestSnapshot>,
+    launched: &BTreeMap<String, BTreeMap<String, LaunchedPane>>,
     noc_bin: &str,
-) -> String {
-    if snapshot
-        .is_some_and(|s| guest_agent_pane(agent, agents, s, launched, session, noc_bin).is_some())
-    {
-        return session.to_string();
+) -> (String, Act) {
+    let none = BTreeMap::new();
+    let mut sessions: Vec<&String> = panes.keys().collect();
+    sessions.sort_by_key(|name| *name != on_show);
+    for name in sessions {
+        let launched = launched.get(name).unwrap_or(&none);
+        if let Some(pane) = guest_agent_pane(agent, agents, &panes[name], launched, name, noc_bin) {
+            return (name.clone(), Act::Focus(pane));
+        }
     }
-    sessions
-        .iter()
-        .find(|(name, other)| {
-            other.snapshot.as_ref().is_some_and(|s| {
-                guest_agent_pane(agent, agents, s, &other.launched, name, noc_bin).is_some()
-            })
-        })
-        .map(|(name, _)| name.clone())
-        .unwrap_or_else(|| team_session(guest, agent.team_name()))
+    let target = team_session(guest, agent.team_name());
+    let act = panes
+        .get(&target)
+        .and_then(|s| left_pane(agent, agents, s, noc_bin))
+        .map_or(Act::Tab, Act::Replace);
+    (target, act)
 }
 
 /// Whether `zellij action list-panes --json` lists a terminal pane: the
@@ -776,9 +907,9 @@ pub fn agent_cwd(agent: &Agent) -> Option<String> {
     (!path.is_empty()).then(|| path.to_string())
 }
 
-/// An agent's live pane in the inner session: the pane the panel opened for
-/// it, a pane that shows it, then a binding to exactly that session. A pane
-/// that is known to show something else is never it.
+/// An agent's live pane in the inner session: the newest pane that shows it,
+/// the pane the panel opened for it, then a binding to exactly that session.
+/// A pane that is known to show something else is never it.
 pub fn guest_agent_pane(
     agent: &Agent,
     agents: &[Agent],
@@ -798,17 +929,18 @@ pub fn guest_agent_pane(
             .iter()
             .any(|p| p.id == id && !p.exited && shown(p) != Some(false))
     };
+    if let Some(pane) = snapshot
+        .panes
+        .iter()
+        .filter(|p| !p.exited && shown(p) == Some(true))
+        .max_by_key(|p| p.id)
+    {
+        return Some(pane.id);
+    }
     if let Some(l) = launched.get(&agent.id) {
         if free(l.id) {
             return Some(l.id);
         }
-    }
-    if let Some(pane) = snapshot
-        .panes
-        .iter()
-        .find(|p| !p.exited && shown(p) == Some(true))
-    {
-        return Some(pane.id);
     }
     agent.zellij_bindings().into_iter().find_map(|b| {
         if b.session != guest_session || guest_session.is_empty() {
@@ -1027,6 +1159,13 @@ pub fn guest_run_command(guest: &str, host: &str, args: &[String]) -> Vec<String
     command
 }
 
+/// The same for focusing a pane, which may be gone.
+pub fn focus_command(guest: &str, host: &str, pane: u32) -> Vec<String> {
+    let mut command = strings(&["/bin/sh", "-c", FOCUS_SCRIPT, "sh", guest, host]);
+    command.extend(focus_pane_args(pane));
+    command
+}
+
 fn run(command: &[String], context: BTreeMap<String, String>) {
     let argv: Vec<&str> = command.iter().map(String::as_str).collect();
     run_command(&argv, context);
@@ -1065,6 +1204,7 @@ impl State {
                 self.guest.switching = false;
                 self.guest.unready = false;
                 if self.guest.pending_open.take().is_some() {
+                    self.guest.opening = None;
                     self.app.set_notice(format!(
                         "session {:?} did not open",
                         team_label(&self.guest.session)
@@ -1404,6 +1544,7 @@ impl State {
         }
         self.guest.switching = false;
         self.guest.pending_open = None;
+        self.guest.opening = None;
         let detail = compact_error(&String::from_utf8_lossy(stderr));
         self.app
             .set_notice(format!("could not change sessions: {detail}"));
@@ -1628,13 +1769,8 @@ impl State {
         }
         redraw |= self.follow_guest_focus();
         if attached {
-            if let Some(agent) = self
-                .guest
-                .pending_open
-                .take()
-                .and_then(|id| self.app.agents.iter().find(|a| a.id == id).cloned())
-            {
-                self.guest_open_agent(&agent);
+            if let Some(pending) = self.guest.pending_open.take() {
+                self.open_pending(pending);
                 redraw = true;
             }
         }
@@ -1706,13 +1842,16 @@ impl State {
         context: &BTreeMap<String, String>,
     ) -> bool {
         self.guest.last_watch = None;
+        if self.guest.opening.as_ref().map(|(id, _)| id) == context.get(KEY_GUEST_AGENT) {
+            self.guest.opening = None;
+        }
         let gone = context.get(KEY_REOPEN).or(context.get(KEY_FOCUS));
         if let (false, Some(old)) = (exit == Some(0), gone) {
             // The pane to replace or focus closed after the last snapshot:
             // a respawn ends the old client before it returns, and a client
             // can end at any time. What the panel last heard may still list
-            // it, so it is forgotten, and the agent gets a new tab without
-            // a look for a pane of it.
+            // it, so it is forgotten, and the sessions are asked where the
+            // agent is, once.
             if let (Some(snapshot), Ok(old)) = (self.guest.snapshot.as_mut(), old.parse()) {
                 forget_pane(snapshot, &mut self.guest.launched, old);
             }
@@ -1721,7 +1860,11 @@ impl State {
                 .and_then(|id| self.app.agents.iter().find(|a| &a.id == id))
                 .cloned();
             if let Some(agent) = agent {
-                self.open_agent_tab(&agent);
+                if context.contains_key(KEY_AGAIN) {
+                    self.open_agent_tab(&agent);
+                } else {
+                    self.look_for(&agent, Why::Open, true);
+                }
                 return true;
             }
         }
@@ -1818,75 +1961,279 @@ impl State {
         }
     }
 
+    /// `Enter`: go to the agent's pane, or open one. A pane the session on
+    /// show is known to have is focused at once. Anything else is decided by
+    /// what the sessions say when asked (`look_for`): the panel's own picture
+    /// can be old or, just after a change of session, empty.
     pub fn guest_open_agent(&mut self, agent: &Agent) {
-        self.open_agent(agent, true);
+        let now = now_secs();
+        if self
+            .guest
+            .opening
+            .as_ref()
+            .is_some_and(|(id, since)| *id == agent.id && now - since < OPENING_SECS)
+        {
+            // Pressed again before the pane is there.
+            return;
+        }
+        let found = (!self.guest.switching)
+            .then_some(self.guest.snapshot.as_ref())
+            .flatten()
+            .and_then(|s| {
+                guest_agent_pane(
+                    agent,
+                    &self.app.agents,
+                    s,
+                    &self.guest.launched,
+                    &self.guest.session,
+                    &self.config.noc_bin,
+                )
+            });
+        if let Some(pane) = found {
+            self.guest.look = None;
+            self.guest.opening = Some((agent.id.clone(), now));
+            self.act(agent, Act::Focus(pane), false);
+            return;
+        }
+        self.look_for(agent, Why::Open, false);
     }
 
-    /// `replace`: a pane that was opened for the agent and shows Claude's list
-    /// now is replaced; otherwise the agent gets a new tab.
-    fn open_agent(&mut self, agent: &Agent, replace: bool) {
-        let target = agent_session(
-            agent,
-            &self.app.agents,
-            &self.config.guest_session,
-            &self.guest.session,
-            self.guest.snapshot.as_ref(),
-            &self.guest.launched,
-            &self.guest.sessions,
-            &self.config.noc_bin,
-        );
-        if target != self.guest.session && !self.show_session(&target) {
+    /// Ask every running session of the pair which panes it has, all at
+    /// once; `finish_look` acts when the last has answered.
+    fn look_for(&mut self, agent: &Agent, why: Why, again: bool) {
+        let now = now_secs();
+        self.guest.look = None;
+        self.guest.opening = Some((agent.id.clone(), now));
+        if self.guest.switching && why == Why::Open {
+            // The client is moving: ask when it is there.
+            self.guest.pending_open = Some(PendingOpen {
+                agent: agent.id.clone(),
+                act: None,
+                again,
+            });
             return;
         }
-        if self.guest.switching {
-            // The session is read before anything is focused or opened there.
-            self.guest.pending_open = Some(agent.id.clone());
+        let Ok(list) = get_session_list() else {
+            self.look_failed("Zellij did not list its sessions");
             return;
-        }
-        let guest = self.guest.session.clone();
-        let found = self.guest.snapshot.as_ref().and_then(|s| {
-            guest_agent_pane(
-                agent,
-                &self.app.agents,
-                s,
-                &self.guest.launched,
-                &guest,
-                &self.config.noc_bin,
-            )
+        };
+        let mut sessions: BTreeSet<String> = list
+            .live_sessions
+            .into_iter()
+            .map(|s| s.name)
+            .filter(|name| is_inner_session(&self.config.guest_session, name))
+            .collect();
+        // Zellij may not list a new session yet.
+        sessions.insert(self.guest.session.clone());
+        self.guest.looks += 1;
+        let id = self.guest.looks;
+        self.guest.look = Some(Look {
+            id,
+            agent: agent.id.clone(),
+            why,
+            again,
+            asked: now,
+            waiting: sessions.clone(),
+            panes: BTreeMap::new(),
         });
-        if let Some(id) = found {
-            let host = self.session_name.clone().unwrap_or_default();
-            let mut context = ctx(CTX_OPEN);
-            context.insert(KEY_GUEST_AGENT.to_string(), agent.id.clone());
-            context.insert(KEY_FOCUS.to_string(), id.to_string());
+        for session in sessions {
+            let mut context = ctx(CTX_LOOK);
+            context.insert(KEY_LOOK.to_string(), id.to_string());
+            context.insert(KEY_LOOK_SESSION.to_string(), session.clone());
             run(
-                &guest_run_command(&self.guest.session, &host, &focus_pane_args(id)),
+                &strings(&[
+                    "zellij",
+                    "--session",
+                    &session,
+                    "action",
+                    "list-panes",
+                    "--all",
+                    "--json",
+                ]),
                 context,
             );
-            return;
         }
-        if agent.native_session_id.trim().is_empty() {
-            self.app
-                .set_notice("this agent has no resumable native session ID");
-            return;
+    }
+
+    /// One session answered.
+    pub fn on_guest_look(
+        &mut self,
+        exit: Option<i32>,
+        stdout: &[u8],
+        context: &BTreeMap<String, String>,
+    ) -> bool {
+        let (Some(look), Some(session)) = (self.guest.look.as_mut(), context.get(KEY_LOOK_SESSION))
+        else {
+            return false;
+        };
+        if context.get(KEY_LOOK) != Some(&look.id.to_string()) {
+            return false;
         }
-        if let Some(other) = self.other_running_session_for(agent) {
-            self.app.set_notice(format!(
-                "already open in Zellij session {other:?}; press p to open a second copy here"
-            ));
-            return;
+        let running = exit == Some(0)
+            || get_session_list().map_or(true, |list| {
+                list.live_sessions.iter().any(|s| s.name == *session)
+            });
+        match look.answer(session, exit, stdout, running) {
+            Ok(false) => false,
+            Ok(true) => {
+                self.finish_look();
+                true
+            }
+            Err(session) => {
+                self.look_failed(&format!("session {session:?} did not list its panes"));
+                true
+            }
         }
-        let left = self
+    }
+
+    /// On a tick: a session that does not answer is not waited for.
+    pub fn give_up_look(&mut self) -> bool {
+        let Some(look) = &self.guest.look else {
+            return false;
+        };
+        if now_secs() - look.asked < LOOK_LOST_SECS {
+            return false;
+        }
+        let silent: Vec<&str> = look.waiting.iter().map(String::as_str).collect();
+        let why = format!("no answer from {}", silent.join(", "));
+        self.look_failed(&why);
+        true
+    }
+
+    /// It is not known where the agent is open, so nothing is opened, and
+    /// no pane of an agent that changed team is closed.
+    fn look_failed(&mut self, why: &str) {
+        self.guest.look = None;
+        self.guest.opening = None;
+        self.app.set_notice("Zellij did not answer; i says why");
+        self.app.action_problem = Some(format!("nothing was opened: {why}"));
+    }
+
+    fn finish_look(&mut self) {
+        let Some(mut look) = self.guest.look.take() else {
+            return;
+        };
+        self.app.last_look = Some((look.panes.len(), (now_secs() - look.asked) * 1000.0));
+        let Some(mut agent) = self.app.find_agent(&look.agent).cloned() else {
+            self.guest.opening = None;
+            return;
+        };
+        let on_show = self.guest.session.clone();
+        let mut launched: BTreeMap<String, BTreeMap<String, LaunchedPane>> = self
             .guest
-            .snapshot
-            .as_ref()
-            .filter(|_| replace)
-            .and_then(|s| left_pane(agent, &self.app.agents, s, &self.config.noc_bin));
-        if let Some(pane) = left {
-            self.replace_pane(pane, agent);
+            .sessions
+            .iter()
+            .map(|(name, kept)| (name.clone(), kept.launched.clone()))
+            .collect();
+        launched.insert(on_show.clone(), self.guest.launched.clone());
+        if let Why::Move(team) = &look.why {
+            // The registry may not say so yet.
+            agent.team = team.clone();
+            if !self.move_verdict(&agent, team, &look, &launched) {
+                self.guest.opening = None;
+                return;
+            }
+        }
+        // A pane that is about to be closed is not where the agent is.
+        for (session, pane) in &self.guest.pending_close {
+            if let Some(listed) = look.panes.get_mut(session) {
+                listed.panes.retain(|p| p.id != *pane);
+            }
+        }
+        let none = BTreeMap::new();
+        let old = look
+            .panes
+            .get(&on_show)
+            .filter(|_| look.why == Why::Reopen && !self.guest.switching)
+            .and_then(|s| {
+                respawned_agent_pane(
+                    &agent,
+                    &self.app.agents,
+                    s,
+                    launched.get(&on_show).unwrap_or(&none),
+                    &self.config.noc_bin,
+                )
+            });
+        let (session, act) = match old {
+            Some(pane) => (on_show, Act::Replace(pane)),
+            None => place_agent(
+                &agent,
+                &self.app.agents,
+                &self.config.guest_session,
+                &on_show,
+                &look.panes,
+                &launched,
+                &self.config.noc_bin,
+            ),
+        };
+        self.open_in(&agent, &session, act, look.again);
+        self.close_pending_panes();
+    }
+
+    /// Open the agent in `session`, showing that session first.
+    fn open_in(&mut self, agent: &Agent, session: &str, act: Act, again: bool) {
+        if !matches!(act, Act::Focus(_)) {
+            let refusal = if agent.native_session_id.trim().is_empty() {
+                Some("this agent has no resumable native session ID".to_string())
+            } else {
+                self.other_running_session_for(agent).map(|other| {
+                    format!(
+                        "already open in Zellij session {other:?}; press p to open a second copy here"
+                    )
+                })
+            };
+            if let Some(refusal) = refusal {
+                self.app.set_notice(refusal);
+                self.guest.opening = None;
+                return;
+            }
+        }
+        let mut pending = PendingOpen {
+            agent: agent.id.clone(),
+            act: Some(act),
+            again,
+        };
+        if self.guest.switching {
+            // The user changed sessions meanwhile: ask again from there.
+            pending.act = None;
+        } else if session == self.guest.session {
+            self.act(agent, act, again);
+            return;
+        } else if !self.show_session(session) {
+            self.guest.opening = None;
             return;
         }
-        self.open_agent_tab(agent);
+        self.guest.opening = Some((agent.id.clone(), now_secs()));
+        self.guest.pending_open = Some(pending);
+    }
+
+    /// The client is in the session on show.
+    fn open_pending(&mut self, pending: PendingOpen) {
+        let Some(agent) = self.app.find_agent(&pending.agent).cloned() else {
+            self.guest.opening = None;
+            return;
+        };
+        match pending.act {
+            Some(act) => self.act(&agent, act, pending.again),
+            None => self.look_for(&agent, Why::Open, pending.again),
+        }
+    }
+
+    fn act(&mut self, agent: &Agent, act: Act, again: bool) {
+        match act {
+            Act::Focus(pane) => {
+                let host = self.session_name.clone().unwrap_or_default();
+                let mut context = ctx(CTX_OPEN);
+                context.insert(KEY_GUEST_AGENT.to_string(), agent.id.clone());
+                context.insert(KEY_FOCUS.to_string(), pane.to_string());
+                if again {
+                    context.insert(KEY_AGAIN.to_string(), "1".to_string());
+                }
+                run(&focus_command(&self.guest.session, &host, pane), context);
+            }
+            Act::Replace(pane) => self.replace_pane(pane, agent, again),
+            Act::Tab => self.open_agent_tab(agent),
+        }
     }
 
     /// A new tab for the agent in the session on show.
@@ -1897,7 +2244,7 @@ impl State {
             &self.config.noc_bin,
             &agent.id,
         );
-        self.guest_run(args, None);
+        self.guest_run(args, Some(&agent.id));
     }
 
     /// The agent changed team in the sidebar (ZT-018): a pane noc opened
@@ -1911,34 +2258,45 @@ impl State {
         // the agent back to its old team's session.
         agent.team = team.to_string();
         let agent = agent.clone();
-        let on_show = self.guest.session.clone();
-        let mut sessions: Vec<(&str, &GuestSnapshot, &BTreeMap<String, LaunchedPane>)> = Vec::new();
-        if let Some(snapshot) = &self.guest.snapshot {
-            sessions.push((&on_show, snapshot, &self.guest.launched));
-        }
-        for (name, kept) in &self.guest.sessions {
-            if let Some(snapshot) = &kept.snapshot {
-                sessions.push((name, snapshot, &kept.launched));
-            }
-        }
-        let verdict = agent_move(
-            &agent,
+        self.look_for(&agent, Why::Move(team.to_string()), false);
+    }
+
+    /// Whether the agent is to be opened in its new team's session; its old
+    /// pane is then put down to be closed.
+    fn move_verdict(
+        &mut self,
+        agent: &Agent,
+        team: &str,
+        look: &Look,
+        launched: &BTreeMap<String, BTreeMap<String, LaunchedPane>>,
+    ) -> bool {
+        let none = BTreeMap::new();
+        let mut sessions: Vec<(&str, &GuestSnapshot, &BTreeMap<String, LaunchedPane>)> = look
+            .panes
+            .iter()
+            .map(|(name, s)| (name.as_str(), s, launched.get(name).unwrap_or(&none)))
+            .collect();
+        sessions.sort_by_key(|(name, _, _)| *name != self.guest.session);
+        match agent_move(
+            agent,
             &self.app.agents,
             team,
             &self.config.guest_session,
             &sessions,
             &self.config.noc_bin,
-        );
-        match verdict {
-            PaneMove::Stay => {}
-            PaneMove::Refuse { from } => self.app.set_notice(format!(
-                "{} stays open in {}: closing its pane would end it",
-                agent.title(),
-                team_label(&from)
-            )),
+        ) {
+            PaneMove::Stay => false,
+            PaneMove::Refuse { from } => {
+                self.app.set_notice(format!(
+                    "{} stays open in {}: closing its pane would end it",
+                    agent.title(),
+                    team_label(&from)
+                ));
+                false
+            }
             PaneMove::Go { from, pane } => {
                 // Forget the pane, so it is not found and focused again.
-                let (snapshot, launched) = if from == on_show {
+                let (snapshot, launched) = if from == self.guest.session {
                     (self.guest.snapshot.as_mut(), &mut self.guest.launched)
                 } else {
                     let kept = self.guest.sessions.entry(from.clone()).or_default();
@@ -1949,17 +2307,17 @@ impl State {
                 }
                 launched.remove(&agent.id);
                 self.guest.pending_close.push((from, pane));
-                self.guest_open_agent(&agent);
-                self.close_pending_panes();
+                true
             }
         }
     }
 
-    /// Close the panes of moved agents, unless the client is being moved:
+    /// Close the panes of moved agents, unless the client is being moved,
+    /// or may be about to:
     /// closing the last pane of the session it is leaving would end that
     /// session under it.
     pub fn close_pending_panes(&mut self) {
-        if self.guest.switching {
+        if self.guest.switching || self.guest.look.is_some() {
             return;
         }
         for (session, pane) in std::mem::take(&mut self.guest.pending_close) {
@@ -1970,37 +2328,23 @@ impl State {
         }
     }
 
-    /// After a respawn (ZT-017): the agent's old pane in the session on show
-    /// is replaced by a new client of the agent, which gets the keyboard.
-    /// When the session on show has no pane of the agent, `Enter` is done
-    /// for it.
+    /// After a respawn (ZT-017): a pane of the agent that is still in the
+    /// session on show is replaced by a new client of the agent, which gets
+    /// the keyboard. When there is none, `Enter` is done for it.
     pub fn guest_reopen_agent(&mut self, agent_id: &str) {
-        let Some(agent) = self.app.agents.iter().find(|a| a.id == agent_id).cloned() else {
-            return;
-        };
-        let pane = if self.guest.switching {
-            None
-        } else {
-            self.guest.snapshot.as_ref().and_then(|s| {
-                respawned_agent_pane(
-                    &agent,
-                    &self.app.agents,
-                    s,
-                    &self.guest.launched,
-                    &self.config.noc_bin,
-                )
-            })
-        };
-        let Some(pane) = pane else {
-            self.guest_open_agent(&agent);
-            return;
-        };
-        self.replace_pane(pane, &agent);
+        if let Some(agent) = self.app.agents.iter().find(|a| a.id == agent_id).cloned() {
+            let why = if self.guest.switching {
+                Why::Open
+            } else {
+                Why::Reopen
+            };
+            self.look_for(&agent, why, false);
+        }
     }
 
     /// Put a new client of the agent in place of a pane of the session on
     /// show, and give it the keyboard.
-    fn replace_pane(&mut self, pane: u32, agent: &Agent) {
+    fn replace_pane(&mut self, pane: u32, agent: &Agent, again: bool) {
         let args = replace_pane_args(
             pane,
             agent_cwd(agent).as_deref(),
@@ -2014,6 +2358,9 @@ impl State {
         let mut context = ctx(CTX_OPEN);
         context.insert(KEY_GUEST_AGENT.to_string(), agent.id.clone());
         context.insert(KEY_REOPEN.to_string(), pane.to_string());
+        if again {
+            context.insert(KEY_AGAIN.to_string(), "1".to_string());
+        }
         run(&command, context);
     }
 
@@ -2075,7 +2422,12 @@ impl State {
                 self.relay_changed();
             }
             Event::PaneUpdate(manifest) => {
-                self.relay.panes = manifest_panes(&manifest);
+                let panes = manifest_panes(&manifest);
+                if relay_is_spare(&panes, self.plugin_id) {
+                    close_self();
+                    return;
+                }
+                self.relay.panes = Some(panes);
                 self.relay_changed();
             }
             Event::TabUpdate(tabs) => {
@@ -2117,6 +2469,10 @@ impl State {
         if self.relay_host().is_none() {
             return;
         }
+        // The `PaneUpdate` that is on its way asks for the clients again.
+        let Some(mut panes) = self.relay.panes.clone() else {
+            return;
+        };
         // A relay starts with its session, so the first client it sees is in
         // a session that was just created: it starts locked when the panel
         // asks for that. Once only, so the user's own Ctrl g stands. `action
@@ -2129,7 +2485,6 @@ impl State {
         }
         // Zellij's pane records do not say what runs in a pane; it answers
         // when asked, pane by pane.
-        let mut panes = self.relay.panes.clone();
         for pane in panes.iter_mut().filter(|p| !p.is_plugin && !p.exited) {
             if let Ok(command) = get_pane_running_command(PaneId::Terminal(pane.id)) {
                 pane.pane_command = Some(command.join(" "));
@@ -2638,51 +2993,138 @@ mod tests {
         assert_eq!(close_tab_args(3), ["action", "close-tab-by-id", "3"]);
     }
 
+    /// Sessions as `list-panes` shows them: `(session, [(pane, command)])`.
+    fn listed(sessions: &[(&str, &[(u32, &str)])]) -> BTreeMap<String, GuestSnapshot> {
+        sessions
+            .iter()
+            .map(|(name, panes)| {
+                let panes: Vec<String> = panes
+                    .iter()
+                    .map(|(id, command)| {
+                        format!(
+                            r#"{{"id":{id},"is_plugin":false,"exited":false,"title":"t","terminal_command":"{command}","pane_command":null,"tab_id":{id},"tab_name":"x"}}"#
+                        )
+                    })
+                    .collect();
+                let json = format!("[{}]", panes.join(","));
+                (name.to_string(), listed_panes(name, json.as_bytes()).unwrap())
+            })
+            .collect()
+    }
+
     #[test]
-    fn an_agent_opens_where_it_is_open_and_otherwise_in_its_teams_session() {
-        let agent = |json: &str| parse_agent(json).unwrap();
-        let teamed = agent(r#"{"id":"a1","team":"auth"}"#);
-        let alone = agent(r#"{"id":"a2"}"#);
+    fn an_agent_opens_where_any_session_has_it_and_otherwise_in_its_teams() {
+        let teamed = parse_agent(r#"{"id":"a1","team":"auth"}"#).unwrap();
+        let alone = parse_agent(r#"{"id":"a2"}"#).unwrap();
         let everyone = [teamed.clone(), alone.clone()];
-        let holding = |id: &str| GuestSnapshot {
-            session: String::new(),
-            clients: 1,
-            focused: None,
-            panes: vec![ScanPane {
-                id: 4,
-                terminal_command: Some(format!("noc attach {id}")),
-                ..ScanPane::default()
-            }],
+        let place = |agent: &Agent, on_show: &str, sessions: &[(&str, &[(u32, &str)])]| {
+            let (session, act) = place_agent(
+                agent,
+                &everyone,
+                "noc",
+                on_show,
+                &listed(sessions),
+                &BTreeMap::new(),
+                "noc",
+            );
+            (session, act)
         };
-        let none = BTreeMap::new();
-        let session = |agent: &Agent, on_show: &str, snapshot: Option<&GuestSnapshot>, sessions| {
-            agent_session(
-                agent, &everyone, "noc", on_show, snapshot, &none, sessions, "noc",
-            )
+        let at = |session: &str, act: Act| (session.to_string(), act);
+        // Open nowhere: a tab in the team's session, or the inner session.
+        let empty: &[(&str, &[(u32, &str)])] = &[("noc", &[(0, "vim")])];
+        assert_eq!(place(&teamed, "noc", empty), at("noc--auth", Act::Tab));
+        assert_eq!(place(&alone, "noc", empty), at("noc", Act::Tab));
+        // Open in a session that is not on show, its team's or not, also one
+        // the panel has never shown.
+        assert_eq!(
+            place(
+                &teamed,
+                "noc",
+                &[("noc", &[]), ("noc--auth", &[(1, "noc attach a1")])]
+            ),
+            at("noc--auth", Act::Focus(1))
+        );
+        assert_eq!(
+            place(
+                &teamed,
+                "noc",
+                &[("noc", &[]), ("noc--old", &[(6, "noc attach a1")])]
+            ),
+            at("noc--old", Act::Focus(6))
+        );
+        // Several panes: the newest; several sessions: the one on show.
+        let twice: &[(&str, &[(u32, &str)])] = &[
+            ("noc", &[(9, "noc attach a1")]),
+            (
+                "noc--auth",
+                &[
+                    (1, "noc attach a1"),
+                    (3, "noc attach a1"),
+                    (2, "noc attach a1"),
+                ],
+            ),
+        ];
+        assert_eq!(
+            place(&teamed, "noc--auth", twice),
+            at("noc--auth", Act::Focus(3))
+        );
+        assert_eq!(place(&teamed, "noc", twice), at("noc", Act::Focus(9)));
+    }
+
+    #[test]
+    fn nothing_is_decided_before_every_session_has_answered() {
+        let look = |sessions: &[&str]| Look {
+            id: 1,
+            agent: "a1".into(),
+            why: Why::Open,
+            again: false,
+            asked: 0.0,
+            waiting: sessions.iter().map(|s| s.to_string()).collect(),
+            panes: BTreeMap::new(),
         };
-        let no_sessions = BTreeMap::new();
-        // Not open anywhere: the team's session, or the inner session.
-        assert_eq!(session(&teamed, "noc", None, &no_sessions), "noc--auth");
-        assert_eq!(session(&alone, "noc--auth", None, &no_sessions), "noc");
-        // Open in the session on show, whatever its team says now.
-        assert_eq!(
-            session(&teamed, "noc", Some(&holding("a1")), &no_sessions),
-            "noc"
-        );
-        // Open in a session that is not on show: it is found there.
-        let elsewhere: BTreeMap<String, InnerSession> = [(
-            "noc--billing".to_string(),
-            InnerSession {
-                snapshot: Some(holding("a1")),
-                ..InnerSession::default()
-            },
-        )]
-        .into();
-        assert_eq!(
-            session(&teamed, "noc", Some(&holding("a2")), &elsewhere),
-            "noc--billing"
-        );
-        assert_eq!(session(&alone, "noc--auth", None, &elsewhere), "noc");
+        let pane = br#"[{"id":0,"is_plugin":true},{"id":4,"is_plugin":false,"exit_status":null,"terminal_command":null,"title":"t"}]"#;
+        let mut two = look(&["noc", "noc--auth"]);
+        assert_eq!(two.answer("noc", Some(0), pane, true), Ok(false));
+        // Twice from one session is not both sessions.
+        assert_eq!(two.answer("noc", Some(0), pane, true), Ok(false));
+        assert_eq!(two.answer("noc--auth", Some(0), pane, true), Ok(true));
+        assert_eq!(two.panes["noc"].panes.len(), 1);
+        // A session that ended meanwhile has no panes.
+        assert_eq!(look(&["noc"]).answer("noc", Some(1), b"", false), Ok(true));
+        // One that is there and does not say is not taken to be empty.
+        for (exit, out) in [
+            (Some(1), &b""[..]),
+            (None, &pane[..]),
+            (Some(0), &b"oops"[..]),
+            (Some(0), &br#"[{"id":"x","is_plugin":false}]"#[..]),
+        ] {
+            assert_eq!(
+                look(&["noc"]).answer("noc", exit, out, true),
+                Err("noc".to_string())
+            );
+        }
+    }
+
+    #[test]
+    fn a_session_keeps_the_relay_that_was_there_first() {
+        let plugin = |id: u32, url: &str, suppressed: bool| ScanPane {
+            id,
+            is_plugin: true,
+            is_suppressed: suppressed,
+            plugin_url: Some(url.to_string()),
+            ..ScanPane::default()
+        };
+        let panes = [
+            plugin(0, "zellij:bars", true),
+            plugin(1, "noc.wasm", false), // a tab bar
+            plugin(4, "noc.wasm", true),
+            plugin(7, "noc.wasm", true),
+            plugin(9, "noc.wasm", false), // just started, not hidden yet
+        ];
+        let spare = |own: u32| relay_is_spare(&panes, own);
+        assert_eq!((spare(4), spare(7), spare(9)), (false, true, true));
+        // Not in the list yet: nothing is known.
+        assert!(!spare(12));
     }
 
     #[test]

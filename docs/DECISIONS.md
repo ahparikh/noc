@@ -1607,3 +1607,21 @@ closed pane, so nothing opened, and the one-line notice cut Zellij's
 message off before it said which pane.
 **Consequence:** the new tab is at the end of the tab bar, not where the
 closed one was.
+
+### D-099: a tab is opened only when the sessions say the agent has none
+
+Before the sidebar opens a tab for an agent it asks every session of the
+pair for its panes, and it opens one only when all have answered and none
+shows the agent. When one does not answer, nothing is opened.
+
+**Why:** the relay's snapshots are a picture for drawing the sidebar, and
+they can be wrong when it matters: Zellij starts a new relay when a message
+arrives together with a client, and that relay said "one client, no panes"
+(seen in 1 of 24 changes of session). The sidebar took that to mean the
+agent was not open. Sessions it had not shown since it started were not
+looked at either. Asking takes about 26 ms for three sessions and 51 ms for
+nine, measured outside the plugin, and only when the session on show is not
+already known to have the pane.
+**Consequence:** the panel's own memory only makes `Enter` quicker, never
+decides that something is missing. A relay says nothing until it knows its
+panes, and a second relay in a session closes itself.

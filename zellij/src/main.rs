@@ -434,8 +434,6 @@ impl State {
         let mut redraw = self.permissions_granted && self.read_shown_session();
         self.start_guest();
         redraw |= self.give_up_look();
-        // A move that gave up leaves no push to close moved panes on.
-        self.close_pending_panes();
         redraw |= self.list_sessions_if_due();
         redraw |= self.watch_guest();
         self.watch_registry();

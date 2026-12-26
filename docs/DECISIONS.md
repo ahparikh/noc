@@ -1626,3 +1626,16 @@ panel's memory of the sessions decides nothing about opening, and D-098's
 fallback (a pane that is gone gets a new tab unasked) is gone with it: a
 focus that fails is reported. A relay says nothing until it knows its
 panes. Second relays are left running; they cost memory only.
+
+### D-100: a team change closes the agent's old pane and opens nothing
+
+When the sidebar changes an agent's team, the pane D-091 would have moved
+is closed in its old session, and the agent is listed under its new team.
+It is not opened in the new team's session, and that session is not shown.
+
+**Why:** changing a team is filing, not a wish to look at the agent; being
+taken to another session for it was a surprise. It also needed the close to
+wait for the client's move, which was bookkeeping with its own failures.
+**Consequence:** `Enter` on the agent opens it in its new team's session.
+Closing the last pane of a session ends that session, and the guest pane
+shows another.

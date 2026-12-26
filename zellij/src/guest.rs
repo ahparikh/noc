@@ -110,9 +110,6 @@ pub struct GuestState {
     pub opening: Option<(String, f64)>,
     /// New agents, to be put in the team of the session they started in.
     pub new_agents: NewAgents,
-    /// Panes of agents moved to another team's session, to be closed in
-    /// their old session once no move of the client is under way (ZT-018).
-    pub pending_close: Vec<(String, u32)>,
     /// Zellij has said that the client is in `session` since the move began.
     pub landed: bool,
     /// The move is to a session that was not running: it is being created,
@@ -1025,7 +1022,7 @@ pub fn respawned_agent_pane(
 pub enum PaneMove {
     /// Not open in a pane noc opened, or already in the new team's session.
     Stay,
-    /// Close pane `pane` in session `from` and open the agent in its team's.
+    /// Close pane `pane` in session `from`.
     Go { from: String, pane: u32 },
     /// Closing the pane would end the agent: it stays where it is.
     Refuse { from: String },
@@ -1727,7 +1724,6 @@ impl State {
                 redraw = true;
             }
         }
-        self.close_pending_panes();
         redraw
     }
 
@@ -2016,11 +2012,11 @@ impl State {
     }
 
     fn finish_look(&mut self) {
-        let Some(mut look) = self.guest.look.take() else {
+        let Some(look) = self.guest.look.take() else {
             return;
         };
         self.app.last_look = Some((look.panes.len(), (now_secs() - look.asked) * 1000.0));
-        let Some(mut agent) = self.app.find_agent(&look.agent).cloned() else {
+        let Some(agent) = self.app.find_agent(&look.agent).cloned() else {
             self.guest.opening = None;
             return;
         };
@@ -2033,18 +2029,11 @@ impl State {
             .collect();
         launched.insert(on_show.clone(), self.guest.launched.clone());
         if let Why::Move(team) = &look.why {
-            // The registry may not say so yet.
-            agent.team = team.clone();
-            if !self.move_verdict(&agent, team, &look, &launched) {
-                self.guest.opening = None;
-                return;
-            }
-        }
-        // A pane that is about to be closed is not where the agent is.
-        for (session, pane) in &self.guest.pending_close {
-            if let Some(listed) = look.panes.get_mut(session) {
-                listed.panes.retain(|p| p.id != *pane);
-            }
+            // The agent is not opened in its new team's session: it is
+            // listed under that team, and `Enter` opens it there.
+            self.guest.opening = None;
+            self.close_moved(&agent, team, &look, &launched);
+            return;
         }
         let none = BTreeMap::new();
         let old = look
@@ -2073,7 +2062,6 @@ impl State {
             ),
         };
         self.open_in(&agent, &session, act);
-        self.close_pending_panes();
     }
 
     /// Open the agent in `session`, showing that session first.
@@ -2144,28 +2132,26 @@ impl State {
     }
 
     /// The agent changed team in the sidebar (ZT-018): a pane noc opened
-    /// for it in another session is closed there, and the agent is opened in
-    /// its new team's session as `Enter` does.
+    /// for it in another team's session is closed there.
     pub fn guest_move_agent(&mut self, agent_id: &str, team: &str) {
         let Some(agent) = self.app.agents.iter_mut().find(|a| a.id == agent_id) else {
             return;
         };
-        // The next snapshot says so too; until then `Enter` must not take
-        // the agent back to its old team's session.
+        // The next snapshot says so too; until then the list shows it.
         agent.team = team.to_string();
         let agent = agent.clone();
         self.look_for(&agent, Why::Move(team.to_string()));
     }
 
-    /// Whether the agent is to be opened in its new team's session; its old
-    /// pane is then put down to be closed.
-    fn move_verdict(
+    /// Close the pane of an agent that now belongs to `team`, when the
+    /// sessions say it has one in another team's session.
+    fn close_moved(
         &mut self,
         agent: &Agent,
         team: &str,
         look: &Look,
         launched: &BTreeMap<String, BTreeMap<String, LaunchedPane>>,
-    ) -> bool {
+    ) {
         let none = BTreeMap::new();
         let mut sessions: Vec<(&str, &GuestSnapshot, &BTreeMap<String, LaunchedPane>)> = look
             .panes
@@ -2181,46 +2167,17 @@ impl State {
             &sessions,
             &self.config.noc_bin,
         ) {
-            PaneMove::Stay => false,
-            PaneMove::Refuse { from } => {
-                self.app.set_notice(format!(
-                    "{} stays open in {}: closing its pane would end it",
-                    agent.title(),
-                    team_label(&from)
-                ));
-                false
-            }
-            PaneMove::Go { from, pane } => {
-                // Forget the pane, so it is not found and focused again.
-                let (snapshot, launched) = if from == self.guest.session {
-                    (self.guest.snapshot.as_mut(), &mut self.guest.launched)
-                } else {
-                    let kept = self.guest.sessions.entry(from.clone()).or_default();
-                    (kept.snapshot.as_mut(), &mut kept.launched)
-                };
-                if let Some(snapshot) = snapshot {
-                    snapshot.panes.retain(|p| p.id != pane);
-                }
-                launched.remove(&agent.id);
-                self.guest.pending_close.push((from, pane));
-                true
-            }
-        }
-    }
-
-    /// Close the panes of moved agents, unless the client is being moved,
-    /// or may be about to:
-    /// closing the last pane of the session it is leaving would end that
-    /// session under it.
-    pub fn close_pending_panes(&mut self) {
-        if self.guest.switching || self.guest.look.is_some() {
-            return;
-        }
-        for (session, pane) in std::mem::take(&mut self.guest.pending_close) {
-            run(
-                &guest_run_command(&session, "", &close_pane_args(pane)),
+            PaneMove::Stay => {}
+            PaneMove::Refuse { from } => self.app.set_notice(format!(
+                "{} stays open in {}: closing its pane would end it",
+                agent.title(),
+                team_label(&from)
+            )),
+            // No host session name: the keyboard stays where it is.
+            PaneMove::Go { from, pane } => run(
+                &guest_run_command(&from, "", &close_pane_args(pane)),
                 ctx(CTX_HOST_ACTION),
-            );
+            ),
         }
     }
 
